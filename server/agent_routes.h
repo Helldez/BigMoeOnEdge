@@ -1,5 +1,5 @@
 // The agent's HTTP routes (docs/agent.md, docs/server-api.md#agent): conversations and their runs,
-// workspaces, skills, tasks, providers and connecting other apps. Registered by http_server.cpp
+// workspaces, skills, tasks, providers and connecting other apps. Registered by server_run.cpp
 // beside the rest of the API; the policy they call lives in agent.h, agent_store.h and connect.h.
 #pragma once
 

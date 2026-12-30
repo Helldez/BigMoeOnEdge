@@ -4,7 +4,7 @@
 // count ("72 of every 100 parts"), never as a percentage beside the time shares a person would try
 // to add up. The answer speed carries the rate the plan expects.
 import type { DoneSummary } from './types';
-import { formatNum } from './format';
+import { formatNum, largestRemainder } from './format';
 import { t } from './text';
 
 export interface TurnFigure {
@@ -36,16 +36,7 @@ export function timeShares(s: DoneSummary): TimeShare[] {
   const mgmt = Math.max(0, s.mgmt_s_tok);
   const other = Math.max(0, wall - compute - disk - mgmt);
   const parts: [TimeShare['key'], number][] = [['compute', compute], ['disk', disk], ['mgmt', mgmt], ['other', other]];
-  const total = parts.reduce((a, [, v]) => a + v, 0);
-  if (total <= 0) return [];
-  const exact = parts.map(([, v]) => (100 * v) / total);
-  const pct = exact.map((x) => Math.floor(x));
-  let left = 100 - pct.reduce((a, b) => a + b, 0);
-  for (const i of exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r).map((o) => o.i)) {
-    if (left <= 0) break;
-    pct[i]++;
-    left--;
-  }
+  const pct = largestRemainder(parts.map(([, v]) => v));
   return parts.map(([key], i) => ({ key, pct: pct[i] })).filter((p) => p.pct > 0);
 }
 

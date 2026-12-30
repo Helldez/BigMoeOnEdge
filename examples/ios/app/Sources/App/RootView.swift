@@ -6,15 +6,25 @@ import SwiftUI
 @MainActor
 final class Navigator: ObservableObject {
     enum Screen: String, CaseIterable, Identifiable {
-        // In the bar's order. The plan is shown as the machine it runs on (docs/screens.md, "Machine").
-        case chat = "Chat", plan = "Machine", models = "Models", settings = "Settings"
+        // In the bar's order. The plan is shown as the machine it runs on (docs/screens.md, "Wizard (the plan)").
+        case chat, plan, models, settings
         var id: String { rawValue }
+
+        /// The bar's word for it, the web sidebar's.
+        var title: String {
+            switch self {
+            case .chat: return Words.t("nav.chat")
+            case .plan: return Words.t("nav.plan")
+            case .models: return Words.t("nav.models")
+            case .settings: return Words.t("nav.settings")
+            }
+        }
 
         var icon: String {
             switch self {
             case .chat: return "bubble.left.and.bubble.right"
             case .models: return "shippingbox"
-            case .plan: return "speedometer" // the gauge the web sidebar shows for Machine
+            case .plan: return "speedometer" // the gauge the web sidebar shows for the Wizard
             case .settings: return "slider.horizontal.3"
             }
         }
@@ -80,7 +90,7 @@ struct RootView: View {
                     .tint(Palette.accent)
                     .toolbar {
                         ToolbarItem(placement: .principal) {
-                            Text(s == .models && nav.setupShowing ? "Get started" : s.rawValue)
+                            Text(s == .models && nav.setupShowing ? Words.t("nav.setup") : s.title)
                                 .font(.display(19)).foregroundStyle(Palette.onShell)
                         }
                     }
@@ -88,7 +98,7 @@ struct RootView: View {
                     .shellBar()
                 }
                 .tint(Palette.onShell)
-                .tabItem { Label(s.rawValue, systemImage: s.icon) }
+                .tabItem { Label(s.title, systemImage: s.icon) }
                 .tag(s)
             }
         }
@@ -99,6 +109,12 @@ struct RootView: View {
         .preferredColorScheme(ThemeChoices.colorScheme(preferences.theme))
         .onAppear { applyTheme() }
         .onChange(of: preferences.theme) { _ in applyTheme() }
+        // A measurement or a load that starts, from any screen or client, opens the Wizard, where
+        // its progress and the plan it runs on are shown (as on every UI). The first run keeps its own
+        // steps.
+        .onChange(of: engine.starts) { _ in
+            if !nav.setupShowing { nav.screen = .plan }
+        }
         // A first visit with nothing on the device opens on Models: there is nothing to chat with.
         .onChange(of: engine.modelsListed) { listed in
             guard listed, !nav.startChosen else { return }
@@ -192,9 +208,11 @@ private struct ShellBar: ViewModifier {
 /// not show (a network client's, or the open conversation's while another screen is up), with Stop,
 /// the only way to end it from there. A measurement or a load under way has Stop too
 /// (`Engine.stopLoad`), and what Stop ended is said here, not as an error, until it is dismissed or
-/// the next one starts. Otherwise nothing: a model ready, or writing an answer the
-/// composer shows with its own Stop, is not a strip over the screen (the web UI's notices, one rule
-/// on every UI).
+/// the next one starts. A load that did not open the model (it failed, or the engine stopped while
+/// it ran: `ServerInfo.lastLoad`, kept by the server across restarts) is said with Dismiss until the
+/// next load. A model ready is named with Unload, the model in use one tap away from any screen as the
+/// web UI's model card has it; one writing an answer the composer shows, with its own Stop, says
+/// nothing.
 struct StatusLine: View {
     @EnvironmentObject private var engine: Engine
     @EnvironmentObject private var chat: ChatModel
@@ -211,8 +229,18 @@ struct StatusLine: View {
 
     /// The first row: the engine's words, an unseen answer's Stop, or a running download.
     private var stateLine: Bool {
-        !engineFine || unseen || measuringOnly || stoppedWords != nil || Library.downloadSummary(engine.downloads) != nil
+        !engineFine || unseen || measuringOnly || stoppedWords != nil || lastLoad != nil || loadedIdle
+            || Library.downloadSummary(engine.downloads) != nil
     }
+
+    /// What came of the last load that did not open the model, while nothing is under way to say instead.
+    private var lastLoad: LastLoad? {
+        guard engine.serverUp, !engine.stoppable, let l = engine.info?.lastLoad else { return nil }
+        return l
+    }
+
+    /// A model ready and quiet: named, with Unload.
+    private var loadedIdle: Bool { engineFine && !engine.generating && !measuringOnly && engine.info?.model != nil }
 
     /// A measurement asked for on Machine, with a model loaded or not: it loads nothing after.
     private var measuringOnly: Bool { engine.measuring && engine.info?.state != .loading }
@@ -224,10 +252,12 @@ struct StatusLine: View {
     }
 
     /// The words of the first row: a measurement or a Stop's outcome before the engine's own state.
-    private func words(_ said: (text: String, mood: StatusWords.Mood)) -> String {
+    private func words(_ said: (text: String, mood: Mood)) -> String {
         if measuringOnly { return StatusWords.measuringPlan }
         if let stoppedWords { return stoppedWords }
-        return engineFine ? "Writing an answer" : said.text
+        if let lastLoad { return lastLoad.text }
+        if loadedIdle, let m = engine.info?.model { return Words.t("status.loadedModel", ["model": m.label]) }
+        return engineFine ? Words.t("status.generating") : said.text
     }
 
     /// The engine writes an answer this screen does not show.
@@ -247,11 +277,11 @@ struct StatusLine: View {
             // A ready engine has no words to add: only the download or the warning brought the line.
             if stateLine {
                 HStack(spacing: 10) {
-                    if !engineFine || unseen || measuringOnly || stoppedWords != nil {
+                    if !engineFine || unseen || measuringOnly || stoppedWords != nil || lastLoad != nil || loadedIdle {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(words(said)).font(.ui(14, weight: .semibold))
-                                .foregroundStyle(said.mood == .alert && stoppedWords == nil ? Palette.warn : Palette.muted)
-                                .lineLimit(stoppedWords == nil ? 1 : 3)
+                                .foregroundStyle((said.mood == .alert && stoppedWords == nil) || lastLoad != nil ? Palette.warn : Palette.muted)
+                                .lineLimit(stoppedWords == nil && lastLoad == nil ? 1 : 3)
                             if let detail { Text(detail).font(.ui(12)).foregroundStyle(Palette.muted).lineLimit(2) }
                         }
                         .accessibilityElement(children: .combine)
@@ -269,13 +299,13 @@ struct StatusLine: View {
                 HStack(alignment: .center, spacing: Grid.s) {
                     Text(ctx.warning).font(.ui(12)).foregroundStyle(Palette.warn).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Button("Raise \(ctx.label)") { nav.openSetting(ctx.key) }
+                    Button(Words.t("context.raise", ["label": ctx.label])) { nav.openSetting(ctx.key) }
                         .font(.ui(13, bold: true)).foregroundStyle(Palette.accentInk).buttonStyle(.borderless)
                     Button { ctxDismissed = ctx.dismissKey } label: {
                         Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44)
                     }
                     .foregroundStyle(Palette.muted).buttonStyle(.borderless)
-                    .accessibilityLabel("Dismiss the context warning")
+                    .accessibilityLabel(Words.t("context.dismiss"))
                 }
             }
         }
@@ -307,16 +337,20 @@ struct StatusLine: View {
     @ViewBuilder
     private var action: some View {
         if !engine.serverUp {
-            Button("Start") { engine.start() }.buttonStyle(.appSecondary)
+            Button(Words.t("engine.start")) { engine.start() }.buttonStyle(.appSecondary)
         } else if engine.stoppable {
-            Button(engine.stopping ? StatusWords.stopping : StatusWords.stop) { Task { await engine.stopLoad() } }
+            Button(engine.stopping ? Words.t("status.stopping") : Words.t("status.stop")) { Task { await engine.stopLoad() } }
                 .buttonStyle(.appSecondary).disabled(engine.stopping)
         } else if stoppedWords != nil {
-            Button("OK") { engine.dismissStopped() }.buttonStyle(.appSecondary)
+            Button(Words.t("action.dismiss")) { engine.dismissStopped() }.buttonStyle(.appSecondary)
+        } else if lastLoad != nil {
+            Button(Words.t("action.dismiss")) { Task { await engine.dismissLastLoad() } }.buttonStyle(.appSecondary)
         } else if unseen {
-            Button("Stop") { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
+            Button(Words.t("status.stop")) { Task { await engine.cancel() } }.buttonStyle(.appSecondary)
+        } else if loadedIdle {
+            Button(Words.t("models.unload")) { Task { try? await engine.unload() } }.buttonStyle(.appSecondary)
         } else if let s = engine.info?.state, s == .empty || s == .error, nav.screen != .models {
-            Button("Models") { nav.open(.models) }.buttonStyle(.appSecondary)
+            Button(Words.t("nav.models")) { nav.open(.models) }.buttonStyle(.appSecondary)
         }
     }
 

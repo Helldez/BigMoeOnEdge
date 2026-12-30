@@ -172,11 +172,11 @@ struct PlannerPolicy {
     // Tokens a plan-armed draft proposes per verify (SpecConfig::draft_max), where the caller typed no
     // width. A verify computes 1 + this many positions and reads the union of their experts, so a wider
     // draft is paid in reads as well as compute. Measured on a 16 GB unified-memory laptop serving
-    // Qwen3.6-35B from a device expert cache: 3 decoded fastest with the model's own head and with a
+    // a 35B MoE model from a device expert cache: 3 decoded fastest with the model's own head and with a
     // separate drafter, and 8 was slower than 3.
     int draft_tokens = 3;
     // The wider width the plan prices beside it: a rented 24 GB card measured a draft model at 5
-    // (Qwen3.8-Flash-Next, 66 -> 110-114 tok/s on code). A verify of 1 + this reads a wider union of
+    // (a 125B MoE model, 66 -> 110-114 tok/s on code). A verify of 1 + this reads a wider union of
     // experts, so it is armed only where the price says the cache holds it (draft pricing); 8 was
     // slower than 3 on both machines measured, and is not priced.
     int draft_tokens_wide = 5;

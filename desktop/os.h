@@ -40,8 +40,10 @@ std::string current_url(webview::webview & w);
 // The page's zoom, 1 for none.
 void set_zoom(webview::webview & w, double scale);
 
-// The system's folder dialog over the window; "" when the person cancelled.
-std::string pick_folder(webview::webview & w);
+// The system's dialog over the window, for one folder or one model file (.gguf); "" when the person
+// cancelled.
+enum class Pick { Folder, ModelFile };
+std::string pick_path(webview::webview & w, Pick what);
 
 // A desktop notification. Best effort: a system that has none, or a person who turned them off in
 // the system's settings, gets nothing.

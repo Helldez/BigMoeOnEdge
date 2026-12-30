@@ -78,6 +78,15 @@ final class TurnFiguresTests: XCTestCase {
         XCTAssertEqual(drafts.first { $0.id == .drafts }?.value, "31 of 40 guesses")
     }
 
+    func testMoeFollowsTheRound() {
+        XCTAssertEqual(RoundStage(sending: true).mood, .read)
+        XCTAssertEqual(RoundStage(reading: true).mood, .read)
+        XCTAssertEqual(RoundStage().mood, .write)
+        XCTAssertEqual(RoundStage(writing: true).mood, .write)
+        XCTAssertEqual(RoundStage(writing: true, done: true).mood, .glad)
+        XCTAssertEqual(RoundStage(loading: true, sending: true).mood, .load, "a model still loading is said first")
+    }
+
     func testTheStatusWords() {
         typealias I = StatusWords.Input
         XCTAssertEqual(StatusWords.say(I(reachable: false, engine: nil)).text, "The engine is not running.")

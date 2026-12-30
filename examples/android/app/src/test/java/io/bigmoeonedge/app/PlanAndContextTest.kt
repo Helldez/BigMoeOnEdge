@@ -65,7 +65,9 @@ class PlanAndContextTest {
     fun theMachinesPartsCarryTheirPicturesTheStorageRateAndTheModelsSize() {
         val p = PlanResult.of(
             JSONObject(
-                """{"available":true,"model_facts":{"file_bytes":9234567890},
+                """{"available":true,"model_facts":{"file_bytes":9234567890,"arch":"qwen3moe","is_moe":true,"n_expert":128,
+                    "n_expert_used":8,"n_layer":48,"n_moe_layer":48,"dense_bytes":900,"resident_bytes":700,"expert_bytes":8000,
+                    "token_cycle_bytes":500},
                     "host":{"memory_total":12000000000,"storage_mibs":3719.0,
                             "memory_picture":{"src":"devices/memory.svg","alt":"A memory module"},
                             "storage_picture":{"src":"devices/storage.svg","alt":"An M.2 drive"}},
@@ -75,6 +77,11 @@ class PlanAndContextTest {
             ),
         )
         assertEquals(9234567890L, p.modelFileBytes)
+        assertEquals(
+            listOf("Architecture" to "qwen3moe", "Experts" to "128, 8 per token", "Layers" to "48 (48 with experts)",
+                "Resident" to "700", "Experts on flash" to "8000, 500 a token", "On disk" to "9234567890"),
+            p.modelFacts!!.rows { it.toString() },
+        )
         assertEquals("memory", p.host!!.memoryPicture!!.name)
         assertEquals("storage", p.host.storagePicture!!.name)
         assertEquals(3.9, planFigures(p).storageGbs!!, 0.05)
@@ -87,6 +94,7 @@ class PlanAndContextTest {
         assertNull(planFigures(bare).storageGbs)
         assertNull(bare.host!!.storagePicture)
         assertEquals(0L, bare.modelFileBytes)
+        assertNull(bare.modelFacts)
     }
 
     @Test

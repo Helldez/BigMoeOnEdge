@@ -120,8 +120,8 @@ public final class APIClient: @unchecked Sendable {
         HFModels(try await send("POST", "/api/hf/models", HF.body(repo: repo, token: token), timeout: Self.slow))
     }
 
-    public func hfInspect(repo: String, name: String, token: String) async throws -> HFFacts {
-        HFFacts(try await send("POST", "/api/hf/inspect", HF.body(repo: repo, name: name, token: token), timeout: Self.slow))
+    public func hfInspect(repo: String, name: String, token: String, projector: Bool = true) async throws -> HFFacts {
+        HFFacts(try await send("POST", "/api/hf/inspect", HF.body(repo: repo, name: name, token: token, projector: projector), timeout: Self.slow))
     }
 
     /// A catalog entry's header against this device, before its download.
@@ -136,8 +136,8 @@ public final class APIClient: @unchecked Sendable {
     }
 
     /// Adds the model to the catalog; answers the new entry's id.
-    public func hfAdd(repo: String, name: String, token: String) async throws -> String {
-        try await send("POST", "/api/hf/add", HF.body(repo: repo, name: name, token: token), timeout: Self.slow)["id"]
+    public func hfAdd(repo: String, name: String, token: String, projector: Bool = true) async throws -> String {
+        try await send("POST", "/api/hf/add", HF.body(repo: repo, name: name, token: token, projector: projector), timeout: Self.slow)["id"]
             .string(or: "")
     }
 
@@ -250,10 +250,20 @@ public final class APIClient: @unchecked Sendable {
         try await exchange(request(method, path, body: body, timeout: timeout))
     }
 
-    private func exchange(_ r: URLRequest) async throws -> JSON {
+    /// A body that is not JSON (a record's CSV, the log as text), as the server sent it.
+    func data(_ path: String, timeout: TimeInterval) async throws -> Data {
+        try await raw(request("GET", path, body: nil, timeout: timeout))
+    }
+
+    private func raw(_ r: URLRequest) async throws -> Data {
         let (data, response) = try await session.data(for: r)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw APIError(status: status, body: data) }
+        return data
+    }
+
+    private func exchange(_ r: URLRequest) async throws -> JSON {
+        let data = try await raw(r)
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return .object([:]) }
         return try JSON(parsing: data)
     }

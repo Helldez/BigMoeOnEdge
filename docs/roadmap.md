@@ -492,6 +492,13 @@ on, the image encoder beside an armed prefill device (#478), the projector freed
 a phone (#475), the agent taking a screenshot of its own page for a coding harness, and speculation
 beside an image (today it is off while a conversation holds one).
 
+## LoRA adapters — built, one at a time
+
+Asked in #897: one adapter, named with `--lora` or chosen on the Models screen, applied at load over
+streamed experts ([settings.md](settings.md)). What is still owed: several at once, a change without a
+reload, and timings kept per adapter (`--auto` keeps what it measured by model, so an adapter's loads and
+the model's own share one record).
+
 ## Not on this list
 
 Routing prediction and speculative expert gating were built and **removed**: the recall/latency

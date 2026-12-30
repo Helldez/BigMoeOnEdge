@@ -78,6 +78,8 @@ class ServerProcess(private val ctx: Context) {
             "--chat-only",
         )
         if (port > 0) argv += listOf("--port", port.toString())
+        // The web UI the server hands a browser on the network; on loopback only this app talks to it.
+        stageWebUi(ctx)?.let { argv += listOf("--ui-dir", it.absolutePath) }
         // The other places a model can sit: the server lists what they hold and loads it in place.
         for (d in ModelManager.scanDirs(ctx)) argv += listOf("--scan-dir", d.absolutePath)
 
@@ -109,12 +111,16 @@ class ServerProcess(private val ctx: Context) {
                         errTail.append(line).append('\n')
                         if (errTail.length > 6000) errTail.delete(0, errTail.length - 4000)
                     }
-                    log?.let { w -> runCatching { w.write(line); w.write("\n"); w.flush() } }
+                    log?.line(line)
                 }
             } catch (_: Throwable) {
                 // the stream closes with the process
             }
-            runCatching { log?.close() }
+            // How it ended goes in the log a report carries: 128 + the signal for a process that was
+            // killed or crashed, which the engine cannot write itself.
+            val code = runCatching { p.waitFor() }.getOrNull()
+            log?.line("app: the engine process ended (exit ${code ?: "unknown"})")
+            log?.close()
         }
         // The port, once the server has bound it: before its slow start-up (the compute backends),
         // so the app connects and waits in the listen queue rather than guess. Given up when the
@@ -181,6 +187,43 @@ class ServerProcess(private val ctx: Context) {
         }
 
         /**
+         * The web UI, shipped in the APK's assets under `ui/` and copied out beside the catalog, so the
+         * server serves it as plain files to a browser on the network (#864). Copied again only when
+         * the app was installed or updated since the last copy, so a start costs nothing; null where
+         * the APK carries no UI (a local build without `ui/dist`), and the server then says so at `/`.
+         */
+        fun stageWebUi(ctx: Context): File? {
+            val assets = ctx.assets
+            if (assets.list(WEB_UI_ASSETS)?.contains("index.html") != true) return null
+            val dir = File(dataDir(ctx), WEB_UI_ASSETS)
+            val stamp = File(dataDir(ctx), "$WEB_UI_ASSETS.installed")
+            val installed = runCatching {
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime.toString()
+            }.getOrDefault("")
+            if (installed.isNotEmpty() && File(dir, "index.html").isFile &&
+                runCatching { stamp.readText() }.getOrNull() == installed
+            ) return dir
+            return runCatching {
+                dir.deleteRecursively()
+                copyAssetTree(assets, WEB_UI_ASSETS, dir)
+                stamp.writeText(installed)
+                dir
+            }.getOrNull()
+        }
+
+        /** Copy an asset folder, its subfolders included: a name that lists children is a folder. */
+        private fun copyAssetTree(assets: android.content.res.AssetManager, path: String, to: File) {
+            val children = assets.list(path).orEmpty()
+            if (children.isEmpty()) {
+                to.parentFile?.mkdirs()
+                assets.open(path).use { src -> to.outputStream().use { dst -> src.copyTo(dst) } }
+                return
+            }
+            to.mkdirs()
+            for (name in children) copyAssetTree(assets, "$path/$name", File(to, name))
+        }
+
+        /**
          * The key, in a file of the app's private storage that only its owner may read or write
          * (0600), made so before the key is written, and kept out of backups. Rewritten every launch.
          */
@@ -194,6 +237,7 @@ class ServerProcess(private val ctx: Context) {
         }
 
         private const val MODE_OWNER_RW = 0x180 // 0600
+        private const val WEB_UI_ASSETS = "ui"
         private const val EXIT_GRACE_MS = 3000L
         private const val EXIT_FORCE_MS = 3000L
         private const val PORT_POLL_MS = 50L
@@ -248,9 +292,10 @@ class EngineService : Service() {
     private fun startServer() {
         if (server?.process != null) return
         val share = AppPrefs.shareOnNetwork(this)
-        // Shared, the key is the one Settings shows, so a client keeps working across restarts; on
-        // loopback alone nobody but this app needs it, and a fresh one per launch expires with it.
-        val key = if (share) AppPrefs.apiKey(this) else Api.randomKey()
+        // The key lives with the install in both modes: a client on this phone (a script, another
+        // app) needs the same key across engine restarts, and loopback alone still bounds who can
+        // reach the server.
+        val key = AppPrefs.apiKey(this)
         val launch = Engine.serverStarting(share, key)
         val s = ServerProcess(applicationContext)
         server = s

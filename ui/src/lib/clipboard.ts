@@ -35,3 +35,29 @@ export async function copyText(text: string, doc: Document = document): Promise<
     focused?.focus?.();
   }
 }
+
+/** What a Copy button shows: its own label, that it copied, or that it could not. */
+export type CopyState = 'idle' | 'ok' | 'failed';
+
+/**
+ * A Copy action that reports how it went, the one way every Copy button says so: `ok` for
+ * COPIED_FEEDBACK_MS, then `idle` again unless a newer copy took over. A failure stays until the
+ * next copy (a banner says to copy by hand), or goes back to `idle` with the same delay when
+ * `failureStays` is false (a button that only changes its own label). `key` names which of several
+ * buttons the report is for; it defaults to the text.
+ */
+export function copier(report: (key: string, state: CopyState) => void, opts: { failureStays?: boolean } = {}) {
+  const failureStays = opts.failureStays ?? true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return async (text: string, key: string = text): Promise<void> => {
+    clearTimeout(timer);
+    let state: CopyState = 'ok';
+    try {
+      await copyText(text);
+    } catch {
+      state = 'failed';
+    }
+    report(key, state);
+    if (state === 'ok' || !failureStays) timer = setTimeout(() => report(key, 'idle'), COPIED_FEEDBACK_MS);
+  };
+}

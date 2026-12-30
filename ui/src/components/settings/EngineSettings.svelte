@@ -1,10 +1,10 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
   import ConfigField from './ConfigField.svelte';
-  import { api, isStopped } from '../../lib/api';
-  import { commandLine } from '../../lib/format';
-  import { advancedCards, onMachine, resettableKeys, setByYou, settingsCards } from '../../lib/schema';
+  import { api, isStopped, errorText } from '../../lib/api';
+  import { advancedCards, onMachine, resettableKeys, settingsCards, yoursIn } from '../../lib/schema';
+  import type { SettingsCard } from '../../lib/schema';
+  import type { ParamSpec } from '../../lib/types';
   import { href } from '../../lib/route';
   import { router } from '../../stores/router.svelte';
   import { server } from '../../stores/server.svelte';
@@ -15,22 +15,27 @@
   let params = $derived(server.params ?? []);
   let userKeys = $derived(new Set(config?.user_keys ?? []));
   let resettable = $derived(resettableKeys(config?.user_keys ?? [], config?.launch_keys ?? [], params));
-  let command = $derived(config ? commandLine(config.args) : '');
 
-  // What the person set is one card of its own, form or not, so it is all in view and resettable;
-  // the group cards hold the rest of the form.
-  let mine = $derived(setByYou(params, userKeys));
-  let cards = $derived(settingsCards(params, userKeys));
-  // Everything else a client may set, behind one fold and cut into the same groups: the plan sets
-  // these, and a person who wants to choose (the devices that run the prompt and the answer, the
-  // cache, the reads) finds them all here.
-  let advanced = $derived(advancedCards(params, userKeys));
-  const MINE = '__set_by_you';
+  let cards = $derived(settingsCards(params));
+  // Every other row, behind one fold and cut into the same groups.
+  let advanced = $derived(advancedCards(params));
   const ADVANCED = '__advanced';
+  const YOURS = '__yours';
   const adv = (group: string) => `__advanced:${group}`;
 
   // Open cards, keyed by group: every card starts closed, so the page opens on the groups alone.
   let openCards = $state<Record<string, boolean>>({});
+
+  // Every value the person set, in one list. The list is taken as the card opens: a row set or reset
+  // while it is open stays where it is, so nothing moves under the person, and one just reset can be
+  // set again.
+  let mine = $derived(yoursIn(params, userKeys));
+  let listed = $state<string[]>([]);
+  let yourRows = $derived(openCards[YOURS] ? params.filter((p) => listed.includes(p.key)) : mine);
+  function toggle(key: string, open: boolean) {
+    if (key === YOURS && open) listed = mine.map((p) => p.key);
+    openCards = { ...openCards, [key]: open };
+  }
 
   // A link to one setting (`#/settings/<key>`, from the Plan screen or a warning) lands on it: its
   // card opened (and Advanced settings, for a row there), the field scrolled into view and focused.
@@ -43,9 +48,7 @@
     if (!key || key === landedOn || !config || params.length === 0) return;
     landedOn = key;
     const inAdvanced = advanced.find((c) => c.params.some((p) => p.key === key))?.group;
-    const group = mine.some((p) => p.key === key)
-      ? MINE
-      : (cards.find((c) => c.params.some((p) => p.key === key))?.group ?? (inAdvanced && adv(inAdvanced)));
+    const group = cards.find((c) => c.params.some((p) => p.key === key))?.group ?? (inAdvanced && adv(inAdvanced));
     if (!group) return;
     openCards = { ...openCards, [group]: true, ...(inAdvanced ? { [ADVANCED]: true } : {}) };
     tick().then(() => {
@@ -55,19 +58,8 @@
     });
   });
 
-  let copied = $state<'idle' | 'ok' | 'failed'>('idle');
   let reloadError = $state('');
   let confirmReset = $state(false);
-
-  async function copy() {
-    try {
-      await copyText(command);
-      copied = 'ok';
-    } catch {
-      copied = 'failed';
-    }
-    setTimeout(() => (copied = copied === 'ok' ? 'idle' : copied), COPIED_FEEDBACK_MS);
-  }
 
   async function reload() {
     reloadError = '';
@@ -75,7 +67,7 @@
     try {
       await api.load();
     } catch (e) {
-      if (!isStopped(e)) reloadError = e instanceof Error ? e.message : String(e);
+      if (!isStopped(e)) reloadError = errorText(e);
     }
   }
 
@@ -87,29 +79,27 @@
 
 </script>
 
-<div class="head">
-  <p class="muted lead">{t('settings.engine.lead')}</p>
-  <span class="muted saving" aria-live="polite">{settings.saving ? t('settings.saving') : ''}</span>
-  {#if resettable.length > 0}
-    {#if confirmReset}
-      <span class="muted">{tp('settings.reset.confirm', resettable.length)}</span>
-      <button type="button" class="primary" onclick={resetAll}>{t('settings.reset')}</button>
-      <button type="button" onclick={() => (confirmReset = false)}>{t('action.keep')}</button>
-    {:else}
-      <button type="button" onclick={() => (confirmReset = true)}>{t('settings.reset.all')}</button>
-    {/if}
-  {/if}
-  <button type="button" onclick={copy} disabled={!config}>{t('settings.copyCommand')}</button>
-</div>
+{#snippet summary(title: string, rows: ParamSpec[], count = true)}
+  {@const n = count ? yoursIn(rows, userKeys).length : 0}
+  <summary>
+    <span class="title">{title}</span>
+    <span class="badge">{rows.length}</span>
+    {#if n > 0}<span class="badge info">{t('machine.step.yours', { n })}</span>{/if}
+  </summary>
+{/snippet}
 
-{#if copied === 'ok'}
-  <p class="banner ok" role="status">{t('settings.copied')}</p>
-{:else if copied === 'failed'}
-  <div class="banner warn">
-    <span>{t('settings.copyByHand')}</span>
-    <pre class="cmd">{command}</pre>
-  </div>
-{/if}
+{#snippet group(c: SettingsCard, key: string, showLevel = false)}
+  <details class="group" open={openCards[key] === true} ontoggle={(e) => toggle(key, e.currentTarget.open)}>
+    {@render summary(c.label, c.params)}
+    {#each c.params as spec (spec.key)}
+      <ConfigField {spec} readOnly={c.readOnly} {showLevel} />
+    {/each}
+  </details>
+{/snippet}
+
+<div class="head">
+  <span class="muted saving" aria-live="polite">{settings.saving ? t('settings.saving') : ''}</span>
+</div>
 
 {#if server.paramsError}
   <p class="banner error" role="alert">{t('settings.schemaFailed')} {server.paramsError}</p>
@@ -133,71 +123,39 @@
 {#if !server.params || !config}
   <div class="skel" aria-hidden="true">{#each [0, 1, 2, 3] as i (i)}<span class="skeleton card-skel"></span>{/each}</div>
 {:else}
-  {#if mine.length > 0}
-    <details
-      class="group mine"
-      open={openCards[MINE] === true}
-      ontoggle={(e) => (openCards = { ...openCards, [MINE]: (e.currentTarget as HTMLDetailsElement).open })}
-    >
-      <summary>
-        <span class="title">{t('settings.mine')}</span>
-        <span class="badge">{mine.length}</span>
-        <span class="muted ghelp">{t('settings.mine.help')}</span>
-      </summary>
-      {#each mine as spec (spec.key)}
-        <ConfigField {spec} />
+  {#if yourRows.length > 0}
+    <details class="group" open={openCards[YOURS] === true} ontoggle={(e) => toggle(YOURS, e.currentTarget.open)}>
+      {@render summary(t('settings.yours'), yourRows, false)}
+      {#each yourRows as spec (spec.key)}
+        <ConfigField {spec} showLevel place="yours-" />
       {/each}
+      <div class="reset">
+        {#if resettable.length > 0}
+          {#if confirmReset}
+            <span class="muted">{tp('settings.reset.confirm', resettable.length)}</span>
+            <button type="button" class="primary" onclick={resetAll}>{t('settings.reset')}</button>
+            <button type="button" onclick={() => (confirmReset = false)}>{t('action.keep')}</button>
+          {:else}
+            <button type="button" onclick={() => (confirmReset = true)}>{t('settings.reset.all')}</button>
+          {/if}
+        {/if}
+      </div>
     </details>
   {/if}
   {#each cards as c (c.group)}
-    <details
-      class="group"
-      open={openCards[c.group] === true}
-      ontoggle={(e) => (openCards = { ...openCards, [c.group]: (e.currentTarget as HTMLDetailsElement).open })}
-    >
-      <summary>
-        <span class="title" id="group-{c.group}">{c.label}</span>
-        <span class="badge">{c.params.length}</span>
-        {#if c.help}<span class="muted ghelp">{c.help}</span>{/if}
-      </summary>
-      {#each c.params as spec (spec.key)}
-        <ConfigField {spec} readOnly={c.readOnly} />
-      {/each}
-    </details>
+    {@render group(c, c.group)}
   {/each}
   {#if params.some(onMachine)}
     <a class="group on-machine" href={href('plan')}>
       <span class="title">{t('settings.onMachine')}</span>
-      <span class="muted ghelp">{t('settings.onMachine.help')}</span>
       <span class="open">{t('settings.onMachine.open')} →</span>
     </a>
   {/if}
   {#if advanced.length > 0}
-    <details
-      class="advanced"
-      open={openCards[ADVANCED] === true}
-      ontoggle={(e) => (openCards = { ...openCards, [ADVANCED]: (e.currentTarget as HTMLDetailsElement).open })}
-    >
-      <summary>
-        <span class="title">{t('settings.advanced')}</span>
-        <span class="badge">{advanced.reduce((n, c) => n + c.params.length, 0)}</span>
-        <span class="muted ghelp">{t('settings.advanced.help')}</span>
-      </summary>
+    <details class="advanced" open={openCards[ADVANCED] === true} ontoggle={(e) => toggle(ADVANCED, e.currentTarget.open)}>
+      {@render summary(t('settings.advanced'), advanced.flatMap((c) => c.params))}
       {#each advanced as c (c.group)}
-        <details
-          class="group"
-          open={openCards[adv(c.group)] === true}
-          ontoggle={(e) => (openCards = { ...openCards, [adv(c.group)]: (e.currentTarget as HTMLDetailsElement).open })}
-        >
-          <summary>
-            <span class="title">{c.label}</span>
-            <span class="badge">{c.params.length}</span>
-            {#if c.help}<span class="muted ghelp">{c.help}</span>{/if}
-          </summary>
-          {#each c.params as spec (spec.key)}
-            <ConfigField {spec} showLevel />
-          {/each}
-        </details>
+        {@render group(c, adv(c.group), true)}
       {/each}
     </details>
   {/if}
@@ -224,14 +182,16 @@
     flex-wrap: wrap;
     margin-bottom: var(--s4);
   }
-  .lead {
-    flex-basis: 100%;
-    margin: 0 0 var(--s2);
-    max-width: 44rem;
+  .reset {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    flex-wrap: wrap;
+    padding: var(--s3) 0;
   }
   .saving {
     margin-right: auto;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   /* The groups are folds on the ground, one hairline between them, each opening onto its rows: no
      sheet around them, so a row is never a box in a box. */
@@ -268,30 +228,17 @@
   }
   .title {
     flex: 1;
-    font-size: 1.0625rem;
+    font-size: var(--fs-lg);
     font-weight: 650;
   }
   .advanced > summary .title {
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
-  .ghelp {
-    flex-basis: 100%;
-    font-size: 0.8125rem;
-    order: 2;
-  }
-  /* The title takes the row, the count and the opening chevron (app.css) sit at its end, the help
-     line under them. */
+  /* The title takes the row, the count and the opening chevron (app.css) sit at its end. */
   .group > summary::after,
   .advanced > summary::after {
     order: 1;
     align-self: center;
-  }
-  .cmd {
-    width: 100%;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    user-select: all;
-    margin: 0;
   }
   .skel {
     display: flex;

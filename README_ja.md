@@ -22,6 +22,15 @@
 残りはモデルが求めるときにフラッシュから読み込みます。手持ちのハードウェアで動作します。スマートフォンからデータセンター GPU まで、CPU のみ、内蔵 GPU、NPU、
 または任意のベンダーのグラフィックカード 1 枚以上で、Android、iOS、macOS、Windows、Linux に対応します。llama.cpp の上に構築されています。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/how-it-works-dark.gif">
+    <img src="docs/assets/screens/how-it-works-light.gif" width="800" alt="4 つの場面からなる無音のアニメーション。36 GB のモデルと 16 GB のメモリ：よく使われるエキスパートはメモリに残り、残りはドライブから読み込まれる。16 GB のノート PC のプラン：ストレージ、メモリ、プロンプトは GPU、回答は CPU、毎秒 20 トークン。同じ図をスマートフォン、カード 1 枚の PC、複数カードでも示す。あらゆる MoE モデルと量子化に対応し、Android、iPhone、Mac、Windows、Linux で動作する。">
+  </picture>
+</p>
+
+<p align="center">▶ <a href="https://helldez.github.io/BigMoeOnEdge/#video">音声付きの完全版動画を見る（英語）</a> (2:50)</p>
+
 <table align="center">
 <tr>
 <td align="center" width="25%" valign="middle">

@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import Icon from '../Icon.svelte';
   import ProgressBar from '../ProgressBar.svelte';
-  import { ApiError } from '../../lib/api';
+  import { ApiError, errorText } from '../../lib/api';
   import type { Backends } from '../../lib/agent';
   import { agentApi } from '../../lib/agentApi';
   import { desktop, isDesktop } from '../../lib/desktop';
@@ -32,7 +32,7 @@
       error = '';
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) missing = true;
-      else error = e instanceof Error ? e.message : String(e);
+      else error = errorText(e);
     }
   }
   onMount(() => {
@@ -53,7 +53,7 @@
       restart = true;
       await load();
     } catch (e) {
-      installError = e instanceof Error ? e.message : String(e);
+      installError = errorText(e);
     } finally {
       installing = '';
     }

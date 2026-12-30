@@ -76,12 +76,12 @@ struct Placement {
 
     // Device-local memory the placement uses, summed over devices with memory of their own.
     uint64_t device_bytes = 0;
-    // The projector's bytes the fitter set aside on a device before placing any layer, when the
-    // run has one and a device with memory of its own to use it on: llama.cpp's library loads it
-    // there whole, on top of whatever the fitter placed, so the fitter is told to leave that room
-    // and the layer count already accounts for it. Counted in `device_bytes` and taken off that
-    // device's `device_spare`. Zero without a projector, or where no device has memory of its own.
-    uint64_t device_projector_bytes = 0;
+    // The bytes of what is loaded beside the model (its projector, a LoRA adapter) the fitter set aside on a device
+    // before placing any layer, when the run has one and a device with memory of its own to use it on: llama.cpp's
+    // library loads it there whole, on top of whatever the fitter placed, so the fitter is told to leave that room and
+    // the layer count already accounts for it. Counted in `device_bytes` and taken off that device's `device_spare`.
+    // Zero with nothing beside it, or where no device has memory of its own.
+    uint64_t device_beside_bytes = 0;
 
     // Whether the fitter was given the run's draft (its file and context, engine/draft_driver.h) and
     // placed the target around it: the draft's context is then in the figures above, and only what a
@@ -142,6 +142,11 @@ struct Placement {
     uint64_t host_compute_per_token = 0;
     uint64_t device_compute_per_token = 0;
 
+    // The values in one row of the target's hidden states an MTP head reads, as llama.cpp sizes it: the
+    // model's width, or a multiple of it on a model with several residual streams. 0: not asked, and the
+    // model's width stands for it.
+    uint32_t head_row_width = 0;
+
     // This placement as it would be with the widest graph `width` tokens wide: the same placement,
     // with the compute buffers and every sum that contains them moved along the measured slope.
     // Unchanged when the slope is not known or `width` is the width it was projected at.
@@ -169,6 +174,11 @@ struct Placement {
     // it fills by the expert rather than by the layer. Read off the same free figure the fitter
     // planned against, in the same call. Empty when nothing is placed.
     std::vector<std::pair<std::string, uint64_t>> device_spare;
+
+    // The room the fitter was told to leave free on every device it places on, beyond the
+    // projector's: what a plan leaves free on a device the fitter's projection does not place for,
+    // the same way. Zero where the fitter did not run.
+    uint64_t device_margin_bytes = 0;
 };
 
 } // namespace bmoe

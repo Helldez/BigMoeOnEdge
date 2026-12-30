@@ -39,7 +39,7 @@ export function coerceInput(spec: ParamSpec, raw: string | boolean): Coerced {
     return checkRange(spec, parseFloat(s));
   }
 
-  if (spec.type === 'choice' && spec.choices && spec.choices.length > 0) {
+  if (spec.type === 'choice' && !spec.custom && spec.choices && spec.choices.length > 0) {
     if (!spec.choices.some((c) => c.value === text)) return { ok: false, error: 'not one of the choices' };
     return { ok: true, value: text };
   }

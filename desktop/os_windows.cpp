@@ -178,13 +178,18 @@ void set_zoom(webview::webview & w, double scale) {
     if (ICoreWebView2Controller * c = controller_of(w)) c->put_ZoomFactor(scale);
 }
 
-std::string pick_folder(webview::webview & w) {
+std::string pick_path(webview::webview & w, Pick what) {
     IFileOpenDialog * dlg = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return "";
     std::string out;
     DWORD opts = 0;
     dlg->GetOptions(&opts);
-    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                    (what == Pick::Folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    if (what == Pick::ModelFile) {
+        const COMDLG_FILTERSPEC gguf[] = {{L"GGUF", L"*.gguf"}};
+        dlg->SetFileTypes(1, gguf);
+    }
     if (SUCCEEDED(dlg->Show(hwnd_of(w)))) {
         IShellItem * item = nullptr;
         if (SUCCEEDED(dlg->GetResult(&item))) {

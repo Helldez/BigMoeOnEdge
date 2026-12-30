@@ -1,10 +1,10 @@
 import BmoeKit
 import SwiftUI
 
-/// The first run (docs/screens.md, "First run"): one path to the first private answer, in three real
-/// steps. 1 Pick a model (one that fits in memory beside one larger than it); 2 its download, with
-/// the time left; 3 the model loads by itself when the download ends, and the conversation opens
-/// once the engine says it is ready. Shown on Models while the phone has no model and none is
+/// The first run (docs/screens.md, "First run"): the web's three steps and words. 1 This machine, as
+/// the planner found it; 2 a model (one that fits in memory beside one larger than it); 3 its
+/// download, with the time left, and the model loads by itself when the download ends; the
+/// conversation opens once the engine says it is ready. Shown on Models while the phone has no model and none is
 /// coming; Skip, More models and Import a file stay one tap away. The app's own download, load and
 /// catalog do the work; nothing here decides anything about the engine.
 struct SetupView: View {
@@ -22,6 +22,8 @@ struct SetupView: View {
     @State private var actionError: String?
     /// The person asked to pick another model over a paused download, for this visit.
     @State private var repick = false
+    /// The person moved on from the machine step, for this visit.
+    @State private var machineSeen = false
     /// What each picked model is on this device, by the server's check of its header: asked when a
     /// model becomes the pick, the suggested one included, and kept for the visit.
     @State private var checks: [String: CheckState] = [:]
@@ -40,8 +42,8 @@ struct SetupView: View {
     var body: some View {
         VStack(spacing: Grid.l) {
             head
-            StepsIndicator(current: step)
-            sheet
+            StepsIndicator(current: Setup.shown(modelStep: step, machineSeen: machineSeen || repick))
+            if Setup.shown(modelStep: step, machineSeen: machineSeen || repick) == 1 { machine } else { sheet }
             links
         }
         .frame(maxWidth: .infinity)
@@ -63,21 +65,63 @@ struct SetupView: View {
     private var head: some View {
         VStack(spacing: Grid.s) {
             SealedLogo(mood: StatusWords.say(.of(engine: engine)).mood).padding(.bottom, Grid.s)
-            Text("A private AI on this phone").font(.display(24)).foregroundStyle(Palette.text)
+            Text(Words.t("setup.title")).font(.display(24)).foregroundStyle(Palette.text)
                 .accessibilityAddTraits(.isHeader)
-            Text("Big models run here, and nothing you write leaves this phone. Setting up is one download.")
-                .font(.ui(16)).foregroundStyle(Palette.muted)
-            let facts = Setup.facts(ramMiB: engine.info?.ramTotalMiB ?? 0, threads: engine.info?.cpuThreads ?? 0, gpus: gpus)
-            if !facts.isEmpty { Text(facts).font(.ui(13)).foregroundStyle(Palette.muted) }
         }
         .multilineTextAlignment(.center)
         .padding(.top, Grid.m)
     }
 
-    /// The graphics devices the plan names, where it has measured: what the app already knows.
-    private var gpus: [String] {
-        guard let p = engine.plan, p.available else { return [] }
-        return p.devices.filter { !$0.cpu }.map { $0.description.isEmpty ? $0.name : $0.description }
+    // MARK: this machine
+
+    /// Step one: this phone as the planner found it, what a model may hold of its memory (the
+    /// planner's figure, or a plain "not measured yet") and its parts; no figure made up here.
+    private var machine: some View {
+        let plan = engine.plan.flatMap { $0.available ? $0 : nil }
+        let host = plan?.host
+        return VStack(alignment: .leading, spacing: Grid.m) {
+            Text((host?.holdable ?? 0) > 0 ? Words.t("setup.machine.title", ["size": ByteText.format(host!.holdable)])
+                 : Words.t("setup.machine.unknown"))
+                .font(.display(20)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let text = host?.text, !text.isEmpty { Text(text).font(.ui(15)).foregroundStyle(Palette.text) }
+            Text(Words.t("setup.machine.streams")).font(.ui(14)).foregroundStyle(Palette.muted)
+            Text(Words.t("setup.lead")).font(.ui(14)).foregroundStyle(Palette.muted)
+            if let plan { parts(plan) }
+            VStack(alignment: .leading, spacing: Grid.s) {
+                Button(Words.t("setup.machine.choose")) { machineSeen = true }.buttonStyle(.appPrimary)
+                Button(Words.t("setup.machine.have"), action: importFile).buttonStyle(.appSecondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    /// The devices first (the cards before the processor), then the memory and the storage.
+    private func parts(_ p: PlanResult) -> some View {
+        var rows: [(String, String)] = p.devices.sorted { !$0.cpu && $1.cpu }.map { d in
+            let name = d.description.isEmpty ? d.name : d.description
+            let threads = engine.info?.cpuThreads ?? 0
+            return (name, d.cpu ? (threads > 0 ? Words.t("setup.part.threads", ["n": threads]) : "") : d.backend)
+        }
+        if let h = p.host {
+            rows.append((Words.t("setup.part.memory"),
+                         Words.t("setup.part.memory.sub", ["total": ByteText.format(h.memoryTotal), "free": ByteText.format(h.holdable)])))
+            if h.storageMibs > 0 {
+                let rate = TurnFigures.fixed(h.storageMibs * 1024 * 1024 / 1e9, 1) + " " + Words.t("unit.gbPerSec")
+                rows.append((Words.t("machine.storage"), Words.t("machine.storage.rate", ["rate": rate])))
+            }
+        }
+        return VStack(alignment: .leading, spacing: Grid.s) {
+            ForEach(rows, id: \.0) { r in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.0).font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text)
+                    if !r.1.isEmpty { Text(r.1).font(.figure(13)).foregroundStyle(Palette.muted) }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 
     // MARK: the sheet
@@ -85,7 +129,7 @@ struct SetupView: View {
     private var sheet: some View {
         VStack(alignment: .leading, spacing: Grid.m) {
             if !engine.modelsListed {
-                Text(engine.serverUp ? "Reading the models…" : "The engine is not running.").font(.ui(15)).foregroundStyle(Palette.muted)
+                Text(engine.serverUp ? Words.t("status.connecting") : Words.t("buddy.unreachable")).font(.ui(15)).foregroundStyle(Palette.muted)
             } else if let e = chosen {
                 switch step {
                 case 1: pickStep(e)
@@ -94,8 +138,8 @@ struct SetupView: View {
                 }
                 if let actionError, step != 3 { Banner(text: actionError, color: Palette.err) }
             } else {
-                Text("No model is suggested here. Find one in Models.").font(.ui(15)).foregroundStyle(Palette.text)
-                Button("Models") { nav.setupDismissed = true }.buttonStyle(.appSecondary)
+                Text("\(Words.t("setup.noCatalog")) \(Words.t("nav.models")).").font(.ui(15)).foregroundStyle(Palette.text)
+                Button(Words.t("nav.models")) { nav.setupDismissed = true }.buttonStyle(.appSecondary)
             }
         }
         .card()
@@ -104,17 +148,17 @@ struct SetupView: View {
 
     @ViewBuilder
     private func pickStep(_ chosen: CatalogEntry) -> some View {
-        Text("Pick a model").font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text(Words.t("setup.pick.title")).font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
         // Said before the list, with the two ways around it as buttons: the list is a suggestion,
         // and a gguf the person already has must not hide under the sheet.
-        Text("Any gguf model runs here. Use one you already have, find another, or start from a suggestion.")
+        Text(Words.t("setup.pick.any"))
             .font(.ui(14)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
         VStack(alignment: .leading, spacing: Grid.s) {
-            Button("Use a .gguf file I already have", action: importFile)
-            Button("Find a model on Hugging Face") { nav.setupDismissed = true }
+            Button(Words.t("setup.other.have"), action: importFile)
+            Button(Words.t("setup.other.find")) { nav.setupDismissed = true }
         }
         .buttonStyle(.appSecondary)
-        Text("Suggested for a first run").font(.ui(15, bold: true)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text(Words.t("setup.pick.suggested")).font(.ui(15, bold: true)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
         let choices = Setup.choices(catalog)
         if !choices.isEmpty {
             // One under the other: a catalog's worth of them does not fit side by side.
@@ -122,7 +166,7 @@ struct SetupView: View {
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Text(chosen.title).font(.ui(16, bold: true)).foregroundStyle(Palette.text)
-                Text(ByteText.gb(chosen.bytes)).font(.ui(13)).foregroundStyle(Palette.muted)
+                Text(ByteText.format(chosen.bytes)).font(.ui(13)).foregroundStyle(Palette.muted)
             }
         }
         checkPanel(chosen)
@@ -132,15 +176,15 @@ struct SetupView: View {
                 download(chosen)
             } label: {
                 Label(engine.partials[chosen.id].map { ByteText.resume(received: $0, total: chosen.bytes) }
-                    ?? "Download, \(ByteText.gb(chosen.bytes))", systemImage: "arrow.down")
+                    ?? Words.t("setup.download.size", ["size": ByteText.format(chosen.bytes)]), systemImage: "arrow.down")
             }
             .buttonStyle(.appPrimary)
             .disabled(!engine.serverUp || !checks[chosen.id].mayDownload)
-            Text("It resumes where it stopped if the connection drops.").font(.ui(13)).foregroundStyle(Palette.muted)
+            Text(Words.t("setup.download.help")).font(.ui(13)).foregroundStyle(Palette.muted)
         }
         if case let .failed(why) = engine.downloads[chosen.id]?.state {
-            Banner(text: "The download stopped. Check the connection and the free space, then resume: \(why)", color: Palette.err) {
-                Button("Dismiss") { engine.dismissDownload(chosen.id) }.buttonStyle(.appSecondary)
+            Banner(text: "\(Words.t("setup.downloadFailed")) \(why)", color: Palette.err) {
+                Button(Words.t("action.dismiss")) { engine.dismissDownload(chosen.id) }.buttonStyle(.appSecondary)
             }
         }
     }
@@ -149,9 +193,9 @@ struct SetupView: View {
         Button { pick = e.id } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(e.title).font(.ui(16, bold: true)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
-                Text(ByteText.gb(e.bytes)).font(.ui(13)).foregroundStyle(Palette.muted)
-                if case .done = checks[e.id] {
-                    Text("Checked").font(.ui(13, weight: .semibold)).foregroundStyle(checks[e.id]?.tone.color ?? Palette.muted)
+                Text(ByteText.format(e.bytes)).font(.ui(13)).foregroundStyle(Palette.muted)
+                if case let .done(c) = checks[e.id] {
+                    Text(Advisor.Fit(c).word).font(.ui(13, weight: .semibold)).foregroundStyle(checks[e.id]?.tone.color ?? Palette.muted)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -185,10 +229,10 @@ struct SetupView: View {
             case .none, .pending:
                 HStack(spacing: Grid.s) {
                     ProgressView()
-                    Text("Checking \(e.title) on this device…").font(.ui(14)).foregroundStyle(Palette.muted)
+                    Text(Words.t("setup.check.pending", ["name": e.title])).font(.ui(14)).foregroundStyle(Palette.muted)
                 }
             case let .failed(why):
-                Text("Could not check \(e.title) from here. It can still be downloaded.")
+                Text(Words.t("setup.check.failed", ["name": e.title]))
                     .font(.ui(15, weight: .semibold)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
                 if !why.isEmpty { Text(why).font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true) }
             case let .done(c):
@@ -198,7 +242,7 @@ struct SetupView: View {
                     Text(c.disk).font(.ui(13)).foregroundStyle(c.downloadable ? Palette.muted : Palette.err)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                DisclosureGroup("How it was checked") {
+                DisclosureGroup(Words.t("setup.check.how")) {
                     VStack(alignment: .leading, spacing: 4) {
                         if !c.headline.isEmpty { Text(c.headline).font(.ui(13)).foregroundStyle(Palette.text) }
                         if !c.memory.isEmpty { Text(c.memory).font(.ui(13)).foregroundStyle(Palette.muted) }
@@ -219,31 +263,32 @@ struct SetupView: View {
         let p = engine.downloads[e.id]
         let total = (p?.total ?? 0) > 0 ? p!.total : e.bytes
         let got = p?.received ?? 0
-        Text("Downloading \(e.title)").font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text(Words.t("setup.downloading", ["name": e.title])).font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
         Meter(fraction: total > 0 ? Double(got) / Double(total) : 0, height: 10)
         if p?.checking == true {
             Text("Checking the file against the catalog's SHA-256…").font(.ui(14)).foregroundStyle(Palette.muted)
         } else {
-            Text("\(ByteText.gb(got)) of \(ByteText.gb(total)) (\(total > 0 ? Int((100 * Double(got) / Double(total)).rounded()) : 0)%)")
+            Text(Words.t("progress.ofTotal", ["got": ByteText.format(got), "total": ByteText.format(total),
+                                               "pct": total > 0 ? Int((100 * Double(got) / Double(total)).rounded()) : 0]))
                 .font(.figure(14)).foregroundStyle(Palette.text)
             if let left = ETA.secondsLeft(samples, total: total) {
-                (Text("\(ETA.human(left)) left").font(.ui(15, bold: true)).foregroundColor(Palette.text)
-                    + Text(ETA.rate(samples).map { ", \(ByteText.gb(Int64($0)))/s" } ?? "").font(.ui(15)).foregroundColor(Palette.muted))
+                (Text(Words.t("setup.left", ["time": ETA.human(left)])).font(.ui(15, bold: true)).foregroundColor(Palette.text)
+                    + Text(ETA.rate(samples).map { ", " + Words.t("setup.speed", ["rate": ByteText.format(Int64($0))]) } ?? "").font(.ui(15)).foregroundColor(Palette.muted))
             } else {
-                Text("Measuring the speed…").font(.ui(15)).foregroundStyle(Palette.muted)
+                Text(Words.t("setup.measuring")).font(.ui(15)).foregroundStyle(Palette.muted)
             }
         }
-        Text("You can use the phone meanwhile; the model loads by itself when the download ends.")
+        Text(Words.t("setup.download.keep"))
             .font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-        Button("Pause") { engine.cancelDownload(e.id) }.buttonStyle(.appSecondary)
+        Button(Words.t("action.pause")) { engine.cancelDownload(e.id) }.buttonStyle(.appSecondary)
     }
 
     @ViewBuilder
     private func pausedStep(_ e: CatalogEntry) -> some View {
         let got = row?.partialBytes ?? engine.partials[e.id] ?? 0
-        Text("Download of \(e.title) paused").font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text(Words.t("setup.paused", ["name": e.title])).font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
         Meter(fraction: e.bytes > 0 ? min(1, Double(got) / Double(e.bytes)) : 0, height: 10)
-        Text("What is already here stays; it goes on from there.")
+        Text(Words.t("setup.paused.help"))
             .font(.ui(13)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
         HStack(spacing: Grid.s) {
             Button { download(e) } label: {
@@ -251,23 +296,23 @@ struct SetupView: View {
             }
             .buttonStyle(.appPrimary)
             .disabled(!engine.serverUp)
-            Button("Pick another model") { repick = true }.buttonStyle(.appSecondary)
+            Button(Words.t("setup.repick")) { repick = true }.buttonStyle(.appSecondary)
         }
         if case let .failed(why) = engine.downloads[e.id]?.state {
-            Banner(text: "The download stopped. Check the connection and the free space, then resume: \(why)", color: Palette.err) {
-                Button("Dismiss") { engine.dismissDownload(e.id) }.buttonStyle(.appSecondary)
+            Banner(text: "\(Words.t("setup.downloadFailed")) \(why)", color: Palette.err) {
+                Button(Words.t("action.dismiss")) { engine.dismissDownload(e.id) }.buttonStyle(.appSecondary)
             }
         }
     }
 
     @ViewBuilder
     private func startStep(_ e: CatalogEntry) -> some View {
-        Text("Getting \(e.title) ready").font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
-        Text("The engine measures this phone once, then loads the model. The conversation opens by itself.")
+        Text(Words.t("setup.starting", ["name": e.title])).font(.display(18)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+        Text(Words.t("setup.starting.help"))
             .font(.ui(15)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
         if let why = loadError {
             Banner(text: why, color: Palette.err)
-            Button("Try again") {
+            Button(Words.t("action.retry")) {
                 actionError = nil
                 started = false
                 startIfReady()
@@ -276,7 +321,7 @@ struct SetupView: View {
         } else if started, !engine.loading, engine.stopped == .load {
             // Stopped: said, and started again only on a tap.
             Banner(text: StatusWords.stopped(.load), color: Palette.muted)
-            Button(StatusWords.startAgain) {
+            Button(Words.t("setup.startAgain")) {
                 engine.dismissStopped()
                 started = false
                 startIfReady()
@@ -300,10 +345,10 @@ struct SetupView: View {
         VStack(spacing: Grid.s) {
             // The pick step offers these two itself, as buttons.
             if step != 1 || chosen == nil {
-                Button("Already have a .gguf? Import a file", action: importFile)
-                Button("More models, or one from Hugging Face") { nav.setupDismissed = true }
+                Button(Words.t("setup.other.have"), action: importFile)
+                Button(Words.t("setup.more")) { nav.setupDismissed = true }
             }
-            Button("Skip for now") {
+            Button(Words.t("setup.skip")) {
                 nav.setupDismissed = true
                 nav.open(.chat)
             }
@@ -356,7 +401,7 @@ struct SetupView: View {
 /// done ones a green check, the later ones an outlined number.
 struct StepsIndicator: View {
     let current: Int
-    private let labels = ["Pick a model", "Download", "Start"]
+    private let labels = [Words.t("setup.step.machine"), Words.t("setup.step.model"), Words.t("setup.step.download")]
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -364,7 +409,7 @@ struct StepsIndicator: View {
             VStack(alignment: .leading, spacing: Grid.s) { items }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Setting up: step \(current) of 3, \(labels[max(0, min(2, current - 1))])")
+        .accessibilityLabel("\(Words.t("setup.steps")): \(Words.t("machine.step.of", ["n": current, "total": 3])), \(labels[max(0, min(2, current - 1))])")
     }
 
     private var items: some View {

@@ -55,6 +55,13 @@ target_compile_definitions(bmoe_chat_parse_test PRIVATE
     BMOE_QWEN3_TEMPLATE_PATH="${CMAKE_SOURCE_DIR}/third_party/llama.cpp/models/templates/Qwen3.5-4B.jinja")
 add_test(NAME chat_parse COMMAND bmoe_chat_parse_test)
 
+# The backend entry points the engine asks ggml's registries for by name are still in the pinned
+# llama.cpp: a renamed one returns null at run time and its feature stops without a word, so a bump
+# that renames one fails here (core/src/util/backend_procs.h, tests/llama_contract.cmake).
+add_test(NAME llama_contract
+         COMMAND ${CMAKE_COMMAND} -DHEADER=${CMAKE_SOURCE_DIR}/core/src/util/backend_procs.h
+                 -DGGML_SRC=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src -P ${CMAKE_CURRENT_SOURCE_DIR}/llama_contract.cmake)
+
 # Tool calls through the engine's chat types (bmoe/chat.h): tools into a real vendored template, a
 # call parsed back out, the template's grammar holding a call to its syntax, and the next prompt
 # extending the previous one. Needs no model: the grammar runs over llama.cpp's vendored vocab file.
@@ -98,6 +105,9 @@ add_test(NAME device_answer COMMAND bmoe_device_answer_test)
 add_executable(bmoe_drafter_session_test drafter_session_test.cpp)
 target_link_libraries(bmoe_drafter_session_test PRIVATE bmoe_core)
 
+add_executable(bmoe_lora_session_test lora_session_test.cpp)
+target_link_libraries(bmoe_lora_session_test PRIVATE bmoe_core)
+
 add_executable(bmoe_output_constraint_session_test output_constraint_session_test.cpp)
 target_link_libraries(bmoe_output_constraint_session_test PRIVATE bmoe_core)
 target_include_directories(bmoe_output_constraint_session_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/engine)
@@ -135,11 +145,19 @@ add_executable(bmoe_params_test params_test.cpp)
 target_link_libraries(bmoe_params_test PRIVATE bmoe_core)
 add_test(NAME params_table COMMAND bmoe_params_test)
 
+# bmoe-cli's own policy: the session's request lines read as JSON, and a bad command line ending
+# the run with an exit code rather than inside the parser. No model.
+if(TARGET bmoe_cli_lib)
+    add_executable(bmoe_cli_test cli_test.cpp)
+    target_link_libraries(bmoe_cli_test PRIVATE bmoe_cli_lib)
+    add_test(NAME cli_policy COMMAND bmoe_cli_test)
+endif()
+
 # bmoe-server's policy: the chat protocol, the turn queue, the settings layers and the JSON edges.
 # No HTTP, no session, no model.
 if(TARGET bmoe_server_core)
     add_executable(bmoe_server_test server_test.cpp)
-    target_link_libraries(bmoe_server_test PRIVATE bmoe_server_core)
+    target_link_libraries(bmoe_server_test PRIVATE bmoe_server_core bmoe_frontend)
     target_compile_definitions(bmoe_server_test PRIVATE BMOE_CATALOG_PATH="${CMAKE_SOURCE_DIR}/catalog/models.json"
                                                         BMOE_DEVICES_PATH="${CMAKE_SOURCE_DIR}/catalog/devices.json"
                                                         BMOE_SOURCES_PATH="${CMAKE_SOURCE_DIR}/catalog/sources.json")
@@ -151,6 +169,12 @@ if(TARGET bmoe_server_core)
     add_executable(bmoe_feed_test feed_test.cpp)
     target_link_libraries(bmoe_feed_test PRIVATE bmoe_server_core bmoe_monocypher)
     add_test(NAME feed_and_packs COMMAND bmoe_feed_test)
+
+    # What the server keeps for a person to read: the per-token metrics records written from its
+    # own events, and the engine log's last lines. No HTTP, no session, no model.
+    add_executable(bmoe_metrics_records_test metrics_records_test.cpp)
+    target_link_libraries(bmoe_metrics_records_test PRIVATE bmoe_server_core)
+    add_test(NAME metrics_records COMMAND bmoe_metrics_records_test)
 endif()
 
 # The desktop app's rules (desktop/app_core.h): preferences, server arguments, which pages the
@@ -191,6 +215,12 @@ if(TARGET bmoe_server)
     add_executable(bmoe_server_app_test server_app_test.cpp)
     target_link_libraries(bmoe_server_app_test PRIVATE bmoe_server cpp-httplib)
     add_test(NAME server_app COMMAND bmoe_server_app_test)
+
+    # A server whose compute backend lost its device: it answers the turn, then ends to be started again
+    # (k_exit_backend_lost), or stays where it runs inside an app. The engine scripted.
+    add_executable(bmoe_backend_lost_server_test backend_lost_server_test.cpp)
+    target_link_libraries(bmoe_backend_lost_server_test PRIVATE bmoe_server cpp-httplib)
+    add_test(NAME backend_lost_server COMMAND bmoe_backend_lost_server_test)
 endif()
 
 # release_file_mappings: on Windows it must find and drop this process's own view + section of a
@@ -226,6 +256,8 @@ add_test(NAME llama_log COMMAND bmoe_llama_log_test)
 # of the profile by its device type, every other device is kept. No model needed.
 add_executable(bmoe_device_probe_test device_probe_test.cpp)
 target_link_libraries(bmoe_device_probe_test PRIVATE bmoe_core)
+# ggml's backend interfaces, for a device that fails its graphs: the test's own, never the engine's.
+target_include_directories(bmoe_device_probe_test PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
 add_test(NAME device_probe COMMAND bmoe_device_probe_test)
 
 # probe_bandwidth on the expert formats ggml cannot encode without importance weights (#321): the
@@ -233,6 +265,19 @@ add_test(NAME device_probe COMMAND bmoe_device_probe_test)
 add_executable(bmoe_bandwidth_probe_test bandwidth_probe_test.cpp)
 target_link_libraries(bmoe_bandwidth_probe_test PRIVATE bmoe_core)
 add_test(NAME bandwidth_probe COMMAND bmoe_bandwidth_probe_test)
+
+# How the Hexagon backend lays out a weight written one expert at a time, or read through a view (#904).
+# The backend itself needs Qualcomm's SDK and a Snapdragon; its tilers are plain C++ and build here, so a
+# bump that adds a format without its slot fails on the host. Not a source MSVC is meant to compile.
+if(NOT MSVC)
+    find_package(Threads REQUIRED)
+    set(_hexagon_dir "${PROJECT_SOURCE_DIR}/third_party/llama.cpp/ggml/src/ggml-hexagon")
+    add_executable(bmoe_hexagon_repack_test hexagon_repack_test.cpp "${_hexagon_dir}/htp-repack.cpp")
+    # SYSTEM: these are llama.cpp's internal headers, held to its warnings rather than to ours
+    target_include_directories(bmoe_hexagon_repack_test SYSTEM PRIVATE "${_hexagon_dir}" "${_hexagon_dir}/..")
+    target_link_libraries(bmoe_hexagon_repack_test PRIVATE ggml-base Threads::Threads)
+    add_test(NAME hexagon_repack COMMAND bmoe_hexagon_repack_test)
+endif()
 
 # The n-gram draft matcher. Pure policy over token ids (no llama.cpp, no model), so the drafting
 # decision is covered exhaustively here; what it costs is a bench question, not a test.
@@ -289,7 +334,7 @@ if(NOT WIN32)
 endif()
 
 if(APPLE AND NOT IOS)
-    add_executable(bmoe_process_memory_test process_memory_test.cpp ../core/src/io/platform_io.cpp)
+    add_executable(bmoe_process_memory_test process_memory_test.cpp process_memory_platform_io.cpp)
     target_include_directories(bmoe_process_memory_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/io)
     target_compile_definitions(bmoe_process_memory_test PRIVATE task_info=bmoe_test_task_info)
     add_test(NAME process_memory COMMAND bmoe_process_memory_test)
@@ -304,6 +349,17 @@ target_include_directories(bmoe_decide_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src
 add_test(NAME decide_policy COMMAND bmoe_decide_test)
 
 find_program(PYTHON3 NAMES python3 python)
+
+if(PYTHON3 AND TARGET bmoe_server AND BMOE_BACKEND_MODULES AND NOT ANDROID AND NOT IOS)
+    add_library(bmoe_hung_backend MODULE hung_backend.cpp)
+    set_target_properties(bmoe_hung_backend PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixture")
+    add_executable(bmoe_backend_start_server backend_start_server.cpp)
+    target_link_libraries(bmoe_backend_start_server PRIVATE bmoe_server)
+    bmoe_utf8_process(bmoe_backend_start_server)
+    add_test(NAME backend_start COMMAND ${PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/backend_start_test.py
+             $<TARGET_FILE:bmoe_backend_start_server> $<TARGET_FILE:bmoe_hung_backend>)
+    set_tests_properties(backend_start PROPERTIES TIMEOUT 90)
+endif()
 
 # The overlap gates (G4, G5b, S2) need the fork's expert-ready hook, which a module build only finds
 # at run time, in the CPU backend it loaded. By default they skip themselves where it is absent, so a
@@ -329,6 +385,45 @@ if(PYTHON3)
 
         add_test(NAME moe_gates_${spec} COMMAND bmoe_moe_gates ${_model} ${_gate_args})
         set_tests_properties(moe_gates_${spec} PROPERTIES FIXTURES_REQUIRED ${_fixture})
+
+        # A LoRA adapter for the same model, and the session that applies it. The first layout's adapter
+        # stands in for "another model's" on the ones after it.
+        set(_lora "${CMAKE_CURRENT_BINARY_DIR}/tiny-lora-${spec}.gguf")
+        add_test(
+            NAME moe_make_tiny_lora_${spec}
+            COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/scripts/make-tiny-lora.py --model ${_model} --out ${_lora}
+        )
+        set_tests_properties(moe_make_tiny_lora_${spec} PROPERTIES
+                             FIXTURES_REQUIRED ${_fixture} FIXTURES_SETUP TINY_MOE_LORA_${spec})
+        add_test(NAME lora_session_${spec} COMMAND bmoe_lora_session_test ${_model} ${_lora} ${_other_lora})
+        set_tests_properties(lora_session_${spec} PROPERTIES
+                             FIXTURES_REQUIRED "${_fixture};TINY_MOE_LORA_${spec};${_other_lora_fixture}")
+        if(NOT _other_lora)
+            set(_other_lora ${_lora})
+            set(_other_lora_fixture "TINY_MOE_LORA_${spec}")
+        endif()
+    endforeach()
+
+    # The looped fixture with its experts in NVFP4, a format whose scale is a tensor of its own (#888):
+    # layers that run the same experts must find those scales on every path, the device cache's included.
+    set(_nvfp4 "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-inkling2_loop-nvfp4.gguf")
+    add_test(
+        NAME moe_make_tiny_model_inkling2_loop_nvfp4
+        COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/scripts/make-tiny-moe.py --arch inkling2_loop --nvfp4-experts
+                --out ${_nvfp4}
+    )
+    set_tests_properties(moe_make_tiny_model_inkling2_loop_nvfp4 PROPERTIES
+                         FIXTURES_SETUP TINY_MOE_MODEL_inkling2_loop_nvfp4)
+    add_test(NAME moe_gates_inkling2_loop_nvfp4 COMMAND bmoe_moe_gates ${_nvfp4} ${_gate_args})
+    set_tests_properties(moe_gates_inkling2_loop_nvfp4 PROPERTIES
+                         FIXTURES_REQUIRED TINY_MOE_MODEL_inkling2_loop_nvfp4)
+
+    add_executable(bmoe_chat_window_test chat_window_test.cpp)
+    target_link_libraries(bmoe_chat_window_test PRIVATE bmoe_core)
+    foreach(spec "qwen3moe" "nemotron_h_moe")
+        add_test(NAME chat_window_${spec} COMMAND bmoe_chat_window_test
+                 "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-${spec}.gguf")
+        set_tests_properties(chat_window_${spec} PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_${spec})
     endforeach()
 
     add_test(NAME output_constraint_session COMMAND bmoe_output_constraint_session_test
@@ -387,6 +482,8 @@ add_executable(bmoe_planner_test planner_test.cpp)
 target_link_libraries(bmoe_planner_test PRIVATE bmoe_core)
 # The draft model's load parameters (draft_driver.h) follow the plan's draft home.
 target_include_directories(bmoe_planner_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/engine)
+# The rules' sources, read for the knob keys they ask the request about (pinned_keys_are_params).
+target_compile_definitions(bmoe_planner_test PRIVATE BMOE_PLAN_SOURCE_DIR="${CMAKE_SOURCE_DIR}/core/src/plan")
 # The planner's tests are one long main() whose locals (hundreds of whole plans) share one stack frame
 # on a compiler that does not overlap disjoint scopes: past the 1 MiB a Windows executable gets by
 # default it faults on entry, before a line is printed. The size every other platform here gives a
@@ -433,6 +530,12 @@ add_test(NAME cache_brake COMMAND bmoe_cache_brake_test)
 add_executable(bmoe_context_fallback_test context_fallback_test.cpp)
 target_link_libraries(bmoe_context_fallback_test PRIVATE bmoe_core)
 add_test(NAME context_fallback COMMAND bmoe_context_fallback_test)
+
+# Which contexts a session closes, and which it leaves because their backend can no longer be waited for
+# (core/src/engine/context_close.h). No model.
+add_executable(bmoe_context_close_test context_close_test.cpp)
+target_link_libraries(bmoe_context_close_test PRIVATE bmoe_core)
+add_test(NAME context_close COMMAND bmoe_context_close_test)
 
 # Every native placement borrows the same open's cancellation flag; no model or backend needed.
 add_executable(bmoe_opening_stop_test opening_stop_test.cpp)

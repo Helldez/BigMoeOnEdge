@@ -108,7 +108,7 @@ public enum Library {
 
     /// The status line's words for it: "Downloading 42%", "2 downloads 42%".
     public static func downloadText(count: Int, fraction: Double?) -> String {
-        let head = count == 1 ? "Downloading" : "\(count) downloads"
+        let head = count == 1 ? Words.t("models.state.downloading") : Words.tp("models.downloads", count)
         return fraction.map { head + String(format: " %.0f%%", $0 * 100) } ?? head
     }
 }

@@ -56,7 +56,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0 var(--s3);
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     font-weight: 500;
   }

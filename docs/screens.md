@@ -2,7 +2,7 @@
 
 Every UI of this project (the web UI the desktop app and the server show, the Android app, the iOS
 app) is a client of the same `bmoe-server` API ([server-api.md](server-api.md), the agent's routes in
-[agent.md](agent.md)) and shows the same screens: conversations, Machine (the plan), Models and Settings (with
+[agent.md](agent.md)) and shows the same screens: conversations, the Wizard (the plan), Models and Settings (with
 Metrics inside it), and a first-run setup; the desktop's conversations are the agent's, with Skills, Tasks and
 Server & apps beside them, and the phone apps are chat apps
 ([below](#the-phone-apps-chat-not-the-agent)). This page says what each screen shows, what a
@@ -20,21 +20,24 @@ appears in every UI with no UI change. The exceptions are the one the composer i
 **Words.** Every word on a screen is plain: what a thing does, never a bare term of art. A figure
 says what it measures ("Answer speed 12 tok/s"), with a tooltip, or a line under it on a phone,
 that explains the unit ("a token is a piece of a word"). Every error says what to do next. The UIs
-are in English; the web UI keeps its words in one dictionary, and a key the code names that the
-dictionary lacks fails its tests.
+are in English, in one dictionary for every UI (`ui/src/lib/text/en.ts`, with the phones' own few in
+`phone.ts`: "this phone" where the web says "this computer"). The phone apps' dictionaries are
+written from it by `scripts/words.py`; a key any UI names that the dictionary lacks fails its checks.
 
 ## Layout
 
 - **The sidebar** (on a phone, a drawer behind a menu button in the top bar): the mark and the name;
   New conversation, the column's one filled button; a search over conversation titles; the way to
-  every other screen, one column, the machine first: Machine, Models, Skills, Tasks, Server & apps,
+  every other screen, one column, the machine first: Wizard, Models, Skills, Tasks, Server & apps,
   Settings; the conversations the server holds, each
   workspace's together under its folder name, then the plain chats by date (today, yesterday, the
   previous 7 and 30 days, older), each row with its title, when it was last updated, and its state
   (working, needs you, stopped with an error) instead of the time while it is not idle; rename and
   delete on each row, delete asked twice. At its foot, the engine card: Moe in the engine's mood
   ([design.md](design.md), "The mascot"), the loaded model and the engine's state in words (it leads
-  to Models). On the desktop it folds to a rail of icons, remembered.
+  to Models), and under it the engine's version, as `GET /api/info` gives it (the phone apps show the
+  same in Settings). On the desktop it folds to a rail of icons, remembered, and the version is left
+  out of the rail.
 - **The screen**, in the middle: the open conversation, or the screen picked in the sidebar, in a
   readable column.
 - **The preview pane**, on the right beside a conversation, for a file the agent produced or
@@ -54,17 +57,31 @@ dictionary lacks fails its tests.
 
 Present on every screen: what the engine is doing, from `GET /api/info` and the `state` events. On
 the desktop it is the engine card at the foot of the sidebar (Moe in the engine's mood and the state in words, the
-model's name, a running download; ready, "private, on this computer"; no figure), with a banner over the screen for what asks for attention: an unreachable server,
-a load under way (with its seconds, the only place a load is announced) or failed, the context
-warning below. On a phone app it is one line over the screen only while there is something to
-know or act on (the rows below); a model ready shows nothing there, and no line at the top of a
-conversation says what the engine does. An answer being written that the screen shows has its Stop
+model's name, a running download; ready, "private, on this computer"; no figure), with Unload on its corner
+while a model is loaded and Stop while one is measured for or loads, and a banner over the screen for what asks
+for attention: an unreachable server, a load under way (with its seconds, the only place a load is announced),
+a load that did not open the model (below), the context warning below. On a phone app it is one line over
+the screen while there is something to know or act on (the rows below); a model ready and quiet is named
+there with Unload, so the model in use is one tap from unloading on every screen, and no line at the top
+of a conversation says what the engine does.
+
+A load that did not open the model is said wherever the person is, in the server's words
+(`last_load` in `GET /api/info`): "Qwen3 30B A3B did not load: out of memory", or, when the engine itself
+stopped while the model loaded and was started again, "The engine stopped while Qwen3 30B A3B was
+loading, so it is not loaded". The server keeps it across restarts until the next load or a dismissal,
+so a phone that restarted its engine after a crash still says why nothing is loaded; ✕ (Dismiss on a
+phone) sends `POST /api/last-load/dismiss`. An answer being written that the screen shows has its Stop
 in the composer and nothing over the screen; one the screen does not show (a network client's, or
 the open conversation's while another screen is up) is said, with Stop, on every UI: the banner on
 the desktop, the line on a phone.
 
+A measurement or a load that starts opens the Wizard, on every UI and whoever started it
+(a Load on Models, an auto load a chat request set off, another client, Measure): its progress and
+the plan it runs on are shown there. The first run is the one exception: it keeps its own steps and
+opens the conversation once the model can answer.
+
 A measurement or a load under way has Stop there too, on every UI: an auto load's measuring and
-loading, a load on the settings as they are, and a measurement asked for on Machine (said "Measuring
+loading, a load on the settings as they are, and a measurement asked for in the Wizard (said "Measuring
 this computer for the plan", with a model loaded or not). Stop sends `POST /api/cancel`, which
 reaches all of them (docs/server-api.md); the button reads "Stopping…" until the engine settles.
 Once it has, the line says what Stop ended, like a failed load but not as an error ("The load was
@@ -78,12 +95,13 @@ says the same and offers Load it again instead of starting by itself.
 | server unreachable | "Engine not running" (phone: with the first line of why) | start it (phone), wait (desktop reconnects) |
 | `empty` | "No model loaded" | the way to Models |
 | any, a download running | "Downloading 42%" (or "2 downloads 42%"), beside the state | the way to Models |
-| `planning`, `loading`, or a measurement asked for on Machine | "Loading model…" (with auto-plan: "Measuring, then loading…"; a measurement alone: "Measuring this computer for the plan") | Stop |
+| `planning`, `loading`, or a measurement asked for in the Wizard | "Loading model…" (with auto-plan: "Measuring, then loading…"; a measurement alone: "Measuring this computer for the plan") | Stop |
 | `empty` after a Stop | "The load was stopped" / "The measurement was stopped" | dismiss; the way to Models |
-| `ready` | desktop: the model's name, "ready"; phone: nothing | everything |
+| `ready` | desktop: the model's name, "ready"; phone: "Qwen3-30B-A3B-Q4_K_M is loaded" | Unload |
 | `ready`, `generating`, an answer the screen shows | desktop: the model's name, "generating"; phone: nothing | Stop, in the composer |
 | `ready`, `generating`, an answer the screen does not show | "Writing an answer" | Stop |
-| `error` | "Engine error", the message | the way to Models, to load again |
+| `last_load` set (a failed load, or one the engine ended) | "… did not load: why" / "The engine stopped while … was loading" | dismiss; the way to Models (desktop) |
+| `error` from a server that keeps no `last_load` | "Engine error", the message | the way to Models, to load again |
 
 A model that loaded with streaming off (a dense model, or a plan that declined) is marked as such
 wherever the model's name is shown: the live metrics then have no flash column, and the UI says why.
@@ -114,14 +132,16 @@ conversation with no folder.
   verbatim, with Copy and Edit: editing a past question and sending it again removes it and
   everything after it (`/edit`), and the screen says so before. The model's answer as sanitised
   Markdown (no scripts, forms or styles from the model), code blocks highlighted with a Copy button;
-  its reasoning folded above it ("Reasoning", open while it streams). Under a finished answer: Copy,
+  its thinking folded above it ("Thinking", open while it streams). While it streams the view
+  stays pinned to the bottom until the reader scrolls up; then it stays where they are and **Jump
+  to latest** pins it again. The same on every UI. Under a finished answer: Copy,
   Answer again on the last one (the last question sent again), and, on the local model, **the
   answer's figures** from the turn's own summary. On the web UI they sit behind one closed
   disclosure, "How it ran", with no figure showing until it is opened: then the writing speed, the
   time split by role (storage, compute, the rest) as a row of cells, the prompt-reading speed, and
   every figure in plain words with a line saying what it measures: Answer speed (against the rate the plan
   expected, when it predicts one), Found in memory, Waiting for disk, Reading the message, Context
-  used `900 of 16,384 tokens`, Guesses kept under speculation, Stopped; then links to the plan (See the plan, on Machine) and
+  used `900 of 16,384 tokens`, Guesses kept under speculation, Stopped; then links to the plan (See the plan, in the Wizard) and
   to Metrics. A disclosure, never a tooltip: a finger and a keyboard reach it. The answer itself sits on
   a paper sheet with no header: the model's name is in the composer and the model card, not on
   every answer. Before the first word: "Reading
@@ -153,8 +173,9 @@ conversation with no folder.
   typed path elsewhere), the **mode** (Ask first, Read only, Full access, each with a line saying
   what it allows; Full access warns above the composer while a folder is set), the **model**
   (the local model, or a saved provider's model, saying that messages then go there). What changes
-  one message rather than the conversation is behind one **+**: **Reasoning** where the local model
-  has a switch for it, **Attach an image** (below), and **Pick from options** (below, "Choose");
+  one message rather than the conversation is behind one **+**: **Thinking** for a local model
+  (when its template cannot switch reasoning off, the built-in agent explains the budget in the
+  menu and reports the applied limit or a warning once per message), **Attach an image** (below), and **Pick from options** (below, "Choose");
   one that is on is said in words beside the +. Under a finger every chip is 44 px and the
   placeholder does not mention keys; at a phone's width the bar is one row: the agent, folder and
   mode as their icons (their words kept for a screen reader), the model's name (without its file
@@ -192,16 +213,23 @@ conversation with no folder.
   the drawer is closed there; on the Android and iPhone apps, while the open conversation is being
   answered, the loaded model's name (its file's, without `.gguf` or a shard suffix) sits under the
   title in small muted words.
-- **Before the first word.** Where the answer will be, while a round runs and nothing of it shows:
-  the logo breathing (still when the person asked for less motion) beside a few words on the stage,
-  "Reading your message…", "Still reading: a long message takes a while…" after 10 s, then
-  "Thinking…", and while the prompt is read a thin bar in the `seal` colour that fills with the
-  engine's own count (the `prefill` event, docs/server-api.md). No figure, and no bar for a prompt
-  under 256 tokens, read in a blink. The same on the web UI, Android and iOS.
+- **On the cutting mat.** The messages and the composer lie on the same mat as the Wizard's machine,
+  on every UI ([design.md](design.md#geometry)): it stays still while the messages scroll over it, and
+  words with no sheet of their own sit on a wash of the ground.
+- **Moe at the end of the conversation.** While a round runs, under the last message: Moe in the
+  mood of the stage ([design.md](design.md), "The mascot") beside a few words for it, "Sending…",
+  "Reading your message…" ("Still reading: a long message takes a while…" after 10 s), "Thinking…",
+  "Writing an answer" once its words show, "Waiting for you" when a tool needs a yes, and "Loading
+  the model…" before any of them while it loads. While the prompt is read a thin bar in the `seal`
+  colour fills with the engine's own count (the `prefill` event, docs/server-api.md); no figure, and
+  no bar for a prompt under 256 tokens, read in a blink. An answer not begun yet has no sheet of its
+  own. Once the answer is done Moe is glad for 2 s ("Done."), then goes, its place kept so the answer
+  being read does not jump; a stop or a failure ends on its notice instead. The same on the web UI,
+  Android and iOS.
 - **An empty conversation** on the web UI, once a local model is ready and the plan has seen the
   machine, opens on the machine itself: a strip of its parts on the cutting mat, drawn and wired as
-  on the Machine screen (storage, memory, every device that computes, the speed of the last answer
-  as the view's one readout; the whole strip leads to Machine), then "Everything runs on this
+  in the Wizard (storage, memory, every device that computes, the speed of the last answer
+  as the view's one readout; the whole strip leads to the Wizard), then "Everything runs on this
   computer.", the loaded model by name and what the conversation can do, and three questions to
   try. Otherwise, and on the phones, it reads from the left: who answers (Moe in the engine's mood, the
   model's name and the engine's state in words; with a model ready: "Private: everything stays on
@@ -273,13 +301,22 @@ and processor threads in one line over them and no graphics step: they carry the
 
 What it is: which model to run on this machine, what is on the device, and how to get another.
 Under the title, one button, Add a folder of models, and one line on what the screen holds. Then,
-top to bottom: your models, the search of any model on Hugging Face (so the list after it never
-reads as all there is), the models for this computer, and where models live.
+top to bottom: your models, the last runs, the search of any model on Hugging Face (so the list after it
+never reads as all there is), the models for this computer, and where models live.
+
+- **Last runs**, after your models (on the phones, after your models and their companion files): the runs
+  this server made (`GET /api/runs`, kept in the data folder so the list outlives a restart), newest first,
+  each with the speed expected and the speed measured and one action: Load again, which opens the run as
+  it was, with its settings and the plan it ran with, without measuring the machine again
+  (`POST /api/runs/load`); "Loaded" on the run the model in use is; "File gone" when its model was deleted.
+  The same list, with the same action, stays on the Wizard's Last runs.
 
 - **Add a folder of models** opens a dialog in place: what a folder does (its models are listed and
   loaded where they are; nothing is copied or written there), the folder (the system's picker in
   the desktop app, a path typed in a browser), and then how many models the server found in it, or
-  that it found none and the folder stays listed. The same dialog answers "Already have models?"
+  that it found none and the folder stays listed. Where this computer's Hugging Face cache holds
+  models and is not listed yet, the dialog offers it first, by its path, with one button; the
+  first-model card says those models are there. The same dialog answers "Already have models?"
   on the first-model card, Add a folder under Where models live, and the link
   `#/models/add-folder`.
 
@@ -360,7 +397,10 @@ reads as all there is), the models for this computer, and where models live.
   each (a split set in a folder of its own); the server deletes nothing there, and the phone's app
   deletes what it may write. Catalog entries with nothing on the device are rows of the list
   for this computer (or phone), not a second list of suggestions. Files the server says are not models (`role`: a
-  projector, a draft head) are folded apart, after the models, with what they are and no Load.
+  projector, a LoRA adapter, a draft head) are folded apart, after the models, with what they are, the
+  models they go with (`goes_with`, two by name and the rest counted) and no Load. One used only where it
+  is chosen (`setting`: an adapter) has Use, or Stop using and an "In use" badge, and says it changes
+  the answers from the next load.
 - **Nothing here yet.** With no model on the device and none coming, "Get your first model" takes
   the place of the list: "Already have gguf files? Add the folder that holds them", which opens the
   folders on adding one (the system's folder dialog in the desktop app, a focused path field
@@ -375,13 +415,15 @@ reads as all there is), the models for this computer, and where models live.
   a repository is listed. Opening a result keeps the search: "Back to the results" returns to the
   same list, with the field still holding what was searched, so another repository is one tap away.
   Pick: every gguf it holds, split sets as one model, with quantisation, size and whether every
-  shard is there, and the files whose names suggest a projector or a draft head folded apart after
+  shard is there, and the files whose names suggest a projector, an adapter or a draft head folded apart after
   the models. Check: the model's header read through a range request before any download, and the
   verdict as a headline, the server's own line coloured by its code (`verdict.headline`,
   `verdict.fit`: fits here, runs without streaming, will not fit, not a model), then the facts:
   architecture, experts and top-k, layers, what stays resident and what streams, the disk needed
   against what is free, the resident floor against what this process may hold with the loaded model
-  given back. Download: one button, the model becomes a catalog entry and its download starts; its
+  given back. Where the repository has a projector for
+  the model, a tick (a switch on iOS), on by default, downloads it too, with its size; changing it checks
+  again, so the disk needed is right. Download: one button, the model becomes a catalog entry and its download starts; its
   row in Your models is scrolled into view, carries the progress, and turns to Load when it lands.
   A token field for a gated or private repository, used for the requests and kept nowhere.
 - **Any other model.** Folded under the search: a direct https link to a gguf (or to any shard of a
@@ -390,7 +432,8 @@ reads as all there is), the models for this computer, and where models live.
 - **Where models live**, folded at the foot: the models directory and the scan directories listed,
   and Add a folder, which opens the dialog above. Delete is offered for a model in the models
   directory and in a folder the person added; a folder the server was launched with is the
-  operator's and its models are never deleted from here.
+  operator's and its models are never deleted from here, and neither are those of the Hugging Face
+  cache, which other programs share: their row names the repository instead of the folder.
 - **Loading.** A load started here ends in the conversation once the model is ready (not after a
   failure); while it runs the screen shows the measuring stages, and the one banner over every
   screen says what is happening and for how many seconds. A model loaded from outside the listed
@@ -406,11 +449,12 @@ reads as all there is), the models for this computer, and where models live.
 The phone apps show Your models, Hugging Face and the link the same way; they do not show the table
 for this computer.
 
-## Machine (the plan)
+## Wizard (the plan)
 
 What it is: the machine, the model and every decision the hardware planner took between them, drawn
 as the hardware it runs on and told as choices a person can follow and change. The navigation calls
-it Machine; the route is still `#/plan`.
+it the Wizard: the place where how the model runs on this machine is set, by the plan and by
+hand. The route is still `#/plan`, and the code calls it the machine view.
 
 The web UI and the desktop app show it as below; the Android and iOS apps show the same plan in one
 column ([below](#on-a-phone-the-android-and-ios-apps)).
@@ -435,6 +479,10 @@ server beside a code a UI colours by.
   are never changed), then loads the plan's model on them: with nothing open or another model open
   it loads, and the same model reloads only when a value it takes at load moved. Apply then lists
   what it changed, each row linked to its setting, from and to.
+- **The model.** Under the head, a card with the model's characteristics: its parameters in words
+  (`model_facts.size_text`), then the list its Hugging Face check showed before the download, one
+  component for both: architecture, experts and how many a token uses, layers, what stays in memory,
+  what streams and how much of it a token reads, the size on disk.
 - **Under the head**: the Auto switch ("Plan before every load", on a quiet machine: the previous
   model is unloaded first; off, a load uses the settings as they are); one banner for what went
   wrong (a failed read, a failed Apply, a plan the server could not make), with Measure again beside
@@ -465,32 +513,23 @@ server beside a code a UI colours by.
 - **Why this plan**, under the stage, always in view: the planner's reasoning in its order (below).
 - **The plan in detail**, two tabs under it:
   - **Choices.** A walk through the parts of the machine, one step per group the table places on
-    the machine (`group_place: machine`: where it runs and its threads, expert streaming, prefill,
-    the expert cache, memory, prefetch, speculative decoding, diagnostics), in `group_order`. The
+    the machine (`group_place: machine`), in `group_order`, which is the order `--auto` settles them in:
+    where it runs and its threads, memory, prefill, the expert cache, expert streaming, prefetch,
+    speculative decoding, then diagnostics. The
     steps sit in a row of numbered buttons, each with the picture of its part (`group_part`: the
     device that writes the answer, the memory or the storage, as the stage draws them, or an icon for
     diagnostics) and how many of its rows the person set. The open step shows the picture large, its
     `group_help`, and Back and Next naming the step on either side. A link to a machine row
-    (`#/plan/<key>`, or `#/settings/<key>` for such a row) opens its step. In a step, first "What
-    the plan chose": its decisions that are parameters, as table rows in the plan's order, under the columns
-    Decision, Value, Comes from: the setting's label with the decision's brief under it, its value in
-    words, where it came from (Measured here, Worked out, Rule, Your setting, Not measured yet), and
-    Change. Change opens the priced editor under the row: the setting's help, its own control drawn
-    from the parameter table (On and Off for a switch, a menu of its choices, ticks where several
-    hold together, a slider with the number beside it, on a log scale where the range spans orders
-    of magnitude, the unit, and the table's special values as links), and every change is priced as
-    it settles (`POST /api/plan/try`): "The plan would be:" the plan it would make, in a sentence,
-    and its effects, speed against the automatic plan with two bars, memory against what is free,
-    the answers' quality, and the settings the rules moved around it, each from and to. The editor's
-    edge takes the worst tone, and a setting that changes the answers themselves says so. Keep this
-    stores the value as the person's (`PUT /api/config`), Back to automatic gives it back to the
-    plan, Cancel closes; both apply at the next load. Then "You can also set": the group's rows the
-    plan did not decide that a form offers or the person set, as the Engine settings draw them, and
-    folded, its deeper rows with their level. Folded at the end of the walk, what the planner found:
-    the notes that are no setting, each with its value and brief.
+    (`#/plan/<key>`, or `#/settings/<key>` for such a row) opens its step. A step
+    lists the group's settings in the table's order, each drawn as Settings draws it (below) with the
+    plan's one-line reason for its value ("Why:"). The rows a form offers and every row the plan
+    settled (`settled`: changed, decided on, or kept for the person, experimental ones too) are in
+    view; the rest, the debug rows among them, are in one closed fold at the foot of the step. Setting a value never moves its row. After the walk: "The
+    plan also chose", its settings about the answer (the context), and folded, what the planner
+    found: the notes that are no setting, each with its value and brief.
   - **Last runs.** The runs this server made (`GET /api/runs`), newest first, as a table: the model
     and when, Automatic or By hand with the settings the person changed, the speed expected and the
-    speed measured, with the difference as a share.
+    speed measured, with the difference as a share, and Load again (as on Models).
 - **Why this plan**, what it holds: the memory this machine has free, of
   its total, in the server's sentence (`host.text`); the model (`model_facts`: its file size and
   what its parameters are); what follows from the two (`summary.sentence`, with the regime's
@@ -508,7 +547,7 @@ server beside a code a UI colours by.
 
 ### On a phone (the Android and iOS apps)
 
-The Android and iOS apps reach this screen from the tab bar (Chat, Machine, Models, Settings) and
+The Android and iOS apps reach this screen from the tab bar (Chat, Wizard, Models, Settings) and
 show the same plan as the web UI, stacked in one column for a phone. Every word is still the
 server's, beside a code the app reads for a colour.
 
@@ -522,7 +561,7 @@ server's, beside a code the app reads for a colour.
   yourself are never changed." and, after Apply, the settings it changed, each a link to its row
   in Settings.
 - **The machine on the mat**, top to bottom as the bytes travel: storage, memory, the devices in
-  use, the speed, on the same cutting mat as the web UI (a hairline grid with ruler ticks, in the
+  use, the speed, on the same cutting mat as the web UI (a hairline grid centred on the screen, in the
   line colour). Each part is its picture on a plate (the server's `picture`, `host.storage_picture`
   and `host.memory_picture`, drawn in the text's ink from the app's own copy of the drawing; a
   picture the app does not carry leaves the plate empty) and beside it its role's key, its name and
@@ -544,13 +583,9 @@ server's, beside a code the app reads for a colour.
   alone.
 - **Choices**: the same walk as the web's, one step per machine group, the steps a row of chips
   that scrolls sideways, each with its part's picture, and the open step on a sheet with Back and
-  Next. A step's decisions are rows, then its other settings as Settings draws them, the deeper ones
-  folded. The decisions outside the machine's groups follow the walk as before: "Set by the plan"
-  open on a sheet with hairlines between the rows, "Left as is" and "Notes" folded with their counts. A row shows the setting's label, where
-  its value came from, and the value; a tap opens the brief, the full reason behind Why, and the way
-  to the setting's own control, the row Settings draws for it from the parameter table, so a value
-  is changed in place and kept as the person's (a choice with no row in the table still leads to
-  Settings). The phone apps have no priced editor: a change applies at the next load as in Settings.
+  Next. A step holds the same rows as the web's, drawn the same way, the deeper ones folded; the
+  settings about the answer the plan decided and the planner's notes follow the walk. The recent runs
+  come after.
 - **Why this plan**, after the other devices: the free memory of the whole (`host.holdable`,
   `host.text`), the model (its size and `model_facts.size_text`), and what follows (the plan's
   sentence with the regime's brief), as a chain; the speed is the mat's foot, just above.
@@ -616,8 +651,8 @@ fifth Metrics, which every front-end always has (#465): a list of the sections a
 open one beside it (in a narrow window the list becomes a row above it). The phone apps show one
 page of cards instead (below). Every setting is a row that
 reads as a sentence, its label and its help, with its control at the end: a switch for on and off,
-a segmented control for a short choice, a menu for a longer one, a field for a number or a word. A
-control that needs the width (a list of devices to tick, a path) goes under the words instead.
+a menu for a number or a choice, a field for free text (a path, a name). The menu and the field go
+under the words.
 
 - **General.** Appearance: the theme, a segmented control (System, which follows the device, or one
   of the palettes: Mist, Ink; [design.md](design.md)), and the text size (90, 100, 110 or 125%), kept
@@ -636,45 +671,62 @@ control that needs the width (a list of devices to tick, a path) goes under the 
   updates the Play one); a newer release opens its page, since the feed carries no installer for a
   phone.
 - **Engine.** The rows of the parameter table about the answer (`group_place: answer`), below. The
-  rows about how this machine runs it live on the Machine screen's Choices. A card here says so and
-  opens it, and a link to one of them (`#/settings/<key>`) lands there. A link to any other row opens it here.
+  rows about how this machine runs it are in the Wizard's Choices, which a card here opens, and in
+  Advanced settings. A link to one of them opens its step in the Wizard on the phones and its row here on the web.
 
 - **From the table** (`GET /api/params`): one fold per group, in the table's order
   (`group_order`), titled with `group_label`, its row count and its one line of `group_help`; on
   the web the folds lie on the page with a hairline between them, on the phones each is a card.
-  Each row has its label, its help text, its control by type (a switch for `bool`; for `choice`, a
-  segmented control when there are at most three short choices, else a menu; a field with its unit
-  for `int` and `float`, `auto` accepted where the row says so). A group marked
-  `group_read_only` (the model file, chosen on the Models screen) shows its value with no control.
-  Under a number: its unit, the name of a special value when the field holds one ("= off"), and
-  the typical range ("usually 2 to 8"), never the type's limit; the limits appear only when a value
-  is refused. The help's first sentence is always shown, the rest and the special values on demand.
-- **No Save button for the form.** A value is saved as it is set: a switch or a menu at once. A
-  typed one: on the web when typing pauses (400 ms, a value that already parses); in the apps by
-  the check beside the field, shown while the text differs from the saved value, by Done/Return,
-  or on leaving the field. The apps do not save on a pause: the field is rebuilt from the saved
-  value, so a pause that saved "0" on the way to "0.5" took the text from under the person typing.
+  A row is its label, a "?", and its control: no line of help on the page. The "?" opens a dialog (a
+  sheet on iOS) with what the setting does, what the value does (Higher and Lower for a number, On and
+  Off for a switch: `effects`), the longer `details`, why the plan chose the value in force, and the
+  setting as the command line takes it (`flags`). A Wizard step's "?" does the same for its group. A
+  row the person set shows what it adds to the command line under its label. Other words on a row say
+  only what is wrong: a refused value, a device with a verdict, or why the plan could not follow the
+  choice and what runs instead (`unmet`). A switch is a switch. Every row that lists `choices` is a menu, numbers included: Automatic first with what it
+  comes to now ("Automatic (now: 4 GiB)"; Default on the rows about the answer), then the values that
+  fit this machine, then Custom to type another (`custom`). A row that names a file made for the model
+  (`file`: a projector, a LoRA adapter, a draft model, an MTP head) lists the ones found, by their names, then "Choose a file…", which
+  opens the system's file picker; the phones copy the picked file where the engine can open it. Only a
+  browser, which cannot name a file of the machine that runs the engine, takes a path there. A row whose
+  choices may hold together (`multiple`: the cards the answer is written on, the devices the engine may
+  use) is a list of ticks: Automatic ticked leaves them to the plan and shows what it holds; cleared,
+  they are the person's. A row with no `choices` is a field.
+  A group marked `group_read_only` (the model file, chosen on the
+  Models screen) shows its value with no control.
+- **No words in a narrow column.** A row's name and "?" stay on one line; a control that does not fit
+  beside them goes under them whole, and every other word on the row (the command, a warning) has the
+  row's full width. The Wizard's map and its "Why this plan" steps stand side by side only where each has
+  a line worth reading, and stack otherwise.
+- **No Save button for the form.** A switch or a menu saves at once. A typed value saves by the
+  check (Save on the web) beside the field, shown while the text differs from the saved value, by
+  Enter or Done, or on leaving the field. Never on a pause: a pause saves a value still being typed
+  ("0" on the way to "0.5"). A text that is no number, or is outside the row's bounds, is not sent,
+  and the reason shows under the field. The same on the web, the desktop and the phones.
 - **Only what a person sets.** A form shows the rows the table marks `form`: every basic row,
   every advanced row of a group that decides the answer rather than its speed (Sampling and Quality
   trades: top-k, top-p, the context's precision, the active experts, cold-expert dropping),
   and the few deeper ones a person picks rather than the plan (which devices, speculative drafts).
   No level filter and no search: every group starts closed, with its row count.
-- **Advanced settings.** Below the groups, one fold, closed, with its row count: every other
-  answer row a client may set (all but a path, given at launch) that the form leaves out, in the
-  same groups and the same order. An experimental or debug row says so with a chip. A link to one of these rows opens the fold and its group.
-- **Set by you.** First among the groups, shown while there is any: every value the person set, in
-  or out of the form, in table order, each with its way back (to the plan's value or the default).
-  A row the person set lives there and leaves its group, so each row appears once; a reset sends it
-  back.
+- **Set by you.** First of the engine's cards, closed, with its row count, there only while the person
+  has set a value: every one of them, the Wizard's included, drawn with the same row as everywhere, to
+  change or give back; "Reset all my values" is at its foot. The list is taken as the card opens, so a
+  row set or reset while it is open stays where it is.
+- **Advanced settings.** Below the groups, one fold, closed, with its row count: every other row a
+  client may set (all but a path, given at launch), in the same groups and the same order, the rows
+  about how this machine runs the model among them. With the cards above it, the page holds every
+  setting once. An experimental or debug row says so with a chip. A link to one of these rows opens the
+  fold and its group.
+- **A row keeps its place.** Setting a value never takes its row from its card: Set by you lists it
+  as well. A closed card says how many of its rows the person set ("2 set by you").
 - **Deep links.** `#/settings/<key>` lands on that row: its group opened, the field scrolled into
-  view and focused. The Machine screen's decisions and the
+  view and focused. The Wizard's decisions and the
   context warning link this way.
-- **Where a value came from.** One chip per row: `default`, `from the plan`, or `set by you`. A
-  value the person set can be reset; where the plan decided a different value, the row offers
-  "Use plan value" instead, which removes the person's value so the plan's applies. "Reset all my
-  values" removes them after a confirmation: `user_keys` less the server's launch flags
+- **Whose value it is.** A chip on the rows the person set, Set by you; the others say Automatic
+  (Default on the rows about the answer) in their menu. A value the person set has one way back, "Back to automatic", which removes it so the
+  plan's or the default applies. "Reset all my values" removes them after a confirmation: `user_keys` less the server's launch flags
   (`launch_keys`) and less a read-only group's rows (the model a load chose), counted as such. A row whose value changes the reply
-  is marked as such, a per-request row says "per message", and "needs reload" marks only a row
+  is marked as such, and "needs reload" marks only a row
   whose value differs from the loaded session's (`reload_keys`); any such change raises a banner
   with Reload.
 - **A configuration that does not validate** is kept (a form mid-edit is often briefly invalid),
@@ -710,17 +762,17 @@ figures it cannot have.
   after the run, the prefill rate, time to first token, the bytes streamed and the cache's
   resident size against its budget; under speculation, what the guesses bought. The figures come
   from the `token` and `done` events and nowhere else.
-- **Records.** The desktop server writes its own per-token CSV when launched with one, which the
-  web UI does not read yet; the phone writes one per loaded model from the same events, in the
-  same shape, once **Record** is on (off by default, the switch at the top of the phone's Records,
-beside the files it writes). The phone's screen lists them,
-  shows one with its configuration preamble and per-turn summaries, correlates columns of one
-  file, compares one column of two files on one axis, and shares a file. A glossary names every
+- **Records.** The server writes one per-token CSV per loaded model once **Record** is on (off by
+  default, the switch at the top of Records, beside the files it writes;
+  [server-api.md](server-api.md#metrics-records-and-the-engine-log)). Every UI lists them, shows one
+  with its configuration preamble and per-turn summaries, correlates columns of one file, compares
+  one column of two files on one axis, and downloads or shares a file. A glossary names every
   column and every configuration key.
-- **Engine log (phone).** Under the switch, a **Share** for the engine's own log: every line the
-  server wrote during this start and the one before, kept in a file whether or not Record is on. A
-  model that never finished loading leaves no CSV, and a phone that went down while loading leaves no
-  in-memory tail; the start after is the one that comes next, so it keeps the earlier file beside its own.
+- **Engine log.** The engine's last lines, as the server keeps them (`GET /api/log`), with Copy and
+  Download on the web and Share on a phone. The Android app also keeps every line its server wrote
+  during this start and the one before in a file, whether or not Record is on, and shares those: its
+  server is a process of its own, and a phone that went down while loading leaves no in-memory
+  tail; the start after is the one that comes next, so it keeps the earlier file beside its own.
 
 ## What is deliberately not a screen
 
@@ -738,11 +790,11 @@ only that:
 
 - **No agent.** No workspaces, mode, model route or providers in the composer; no tool calls,
   approvals or file preview in the transcript; no Skills, Tasks or Server & apps screens,
-  and no notification of a run. The conversation list is by date, its rows marked while they are
-  being answered or after an error.
+  and no notification of a run. The conversation list is by date, with the same title search, its
+  rows marked while they are being answered or after an error.
 - **Messages as above.** The person's text with Copy and Edit and send again (on a long press),
   the answer as Markdown with its reasoning folded above it, a Copy on each code block (above the
-  code, with its language), Copy under it and Answer again on the last one, the server's notices, Stop, and the System prompt from the top bar (none under
+  code, with its language), Copy under it and Answer again on the last one, the server's notices, Stop, Thinking per message behind the composer's + where the model can think, and the System prompt from the top bar (none under
   `--chat-only`, and it says so). Choose from options stays, in the composer, and so does
   Image: the composer's + offers an image from the photos or the camera, disabled with the reason
   while the loaded model reads none, and a message shows the images it carried.

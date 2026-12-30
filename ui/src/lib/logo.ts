@@ -3,24 +3,27 @@
 /** The mark's inks: the ground's (`--logo-line`) and the two pins' (`--logo-storage`,
  *  `--logo-compute`), all from the palette, so the mark follows it. */
 export type LogoInk = 'line' | 'storage' | 'compute';
-/** A hole cut out of the face: a circle (cx, cy, r) or a rounded slit (x, y, w, h, r). */
-export type LogoHole = readonly number[];
-export type LogoMood = 'idle' | 'busy' | 'alert' | 'sleep';
+/** Moe's moods (docs/design.md, "The mascot"), and the faces it shows: a mood, or the blink
+ *  between two. */
+export type LogoMood = 'idle' | 'measure' | 'load' | 'read' | 'write' | 'ask' | 'glad' | 'alert' | 'sleep';
+export type LogoFace = LogoMood | 'blink';
 export type LogoShape =
   | { line: [number, number, number, number]; stroke: LogoInk; width: number; cap?: 'butt' | 'round' }
   | { circle: [number, number, number]; fill?: LogoInk; stroke?: LogoInk; width?: number }
   | {
       rect: [number, number, number, number];
       radius?: number;
-      holes?: readonly LogoHole[];
+      /** What is cut out of it, as path data. */
+      holes?: string;
       face?: boolean;
       fill?: LogoInk;
       stroke?: LogoInk;
       width?: number;
     };
 
-/** The mark: its box, its shapes, the eyes of each mood (cut out of the shape marked `face`),
- *  and the face drawn below `small.below` px (or none). */
+/** The mark: its box, its shapes, each face's eyes as path data (cut out of the shape marked
+ *  `face`), the moods in which the engine works, how long a mood, the blink and glad last (ms),
+ *  and the shapes drawn below `small.below` px (or none). */
 export const LOGO = {
   "box": [
     0,
@@ -39,18 +42,7 @@ export const LOGO = {
       "radius": 4,
       "fill": "line",
       "face": true,
-      "holes": [
-        [
-          26.5,
-          32,
-          4.6
-        ],
-        [
-          37.5,
-          32,
-          3.3
-        ]
-      ]
+      "holes": "M21.9,32a4.6,4.6 0 1,0 9.2,0a4.6,4.6 0 1,0 -9.2,0zM34.2,32a3.3,3.3 0 1,0 6.6,0a3.3,3.3 0 1,0 -6.6,0z"
     },
     {
       "rect": [
@@ -89,65 +81,36 @@ export const LOGO = {
       "fill": "compute"
     }
   ],
-  "moods": {
-    "idle": [
-      [
-        26.5,
-        32,
-        4.6
-      ],
-      [
-        37.5,
-        32,
-        3.3
-      ]
-    ],
-    "busy": [
-      [
-        30.5,
-        32,
-        4.6
-      ],
-      [
-        41.5,
-        32,
-        3.3
-      ]
-    ],
-    "alert": [
-      [
-        26,
-        32,
-        5.2
-      ],
-      [
-        38.5,
-        32,
-        5.2
-      ]
-    ],
-    "sleep": [
-      [
-        21.9,
-        30.7,
-        9.2,
-        2.6,
-        1.3
-      ],
-      [
-        34.2,
-        30.7,
-        6.6,
-        2.6,
-        1.3
-      ]
-    ]
+  "faces": {
+    "idle": "M21.9,32a4.6,4.6 0 1,0 9.2,0a4.6,4.6 0 1,0 -9.2,0zM34.2,32a3.3,3.3 0 1,0 6.6,0a3.3,3.3 0 1,0 -6.6,0z",
+    "measure": "M30.4,32a4.6,4.6 0 1,0 9.2,0a4.6,4.6 0 1,0 -9.2,0zM42.7,32a3.3,3.3 0 1,0 6.6,0a3.3,3.3 0 1,0 -6.6,0z",
+    "load": "M25.9,32a4.6,4.6 0 1,0 9.2,0a4.6,4.6 0 1,0 -9.2,0zM38.2,32a3.3,3.3 0 1,0 6.6,0a3.3,3.3 0 1,0 -6.6,0z",
+    "read": "M21.9,43.5a4.6,4.6 0 1,0 9.2,0a4.6,4.6 0 1,0 -9.2,0zM34.2,43.5a3.3,3.3 0 1,0 6.6,0a3.3,3.3 0 1,0 -6.6,0z",
+    "write": "M29.9,43a4.6,4.6 0 1,0 9.2,0a4.6,4.6 0 1,0 -9.2,0zM42.2,43a3.3,3.3 0 1,0 6.6,0a3.3,3.3 0 1,0 -6.6,0z",
+    "ask": "M17.6,31a6.4,6.4 0 1,0 12.8,0a6.4,6.4 0 1,0 -12.8,0zM36.5,30.5h6a1.5,1.5 0 0,1 1.5,1.5v0a1.5,1.5 0 0,1 -1.5,1.5h-6a1.5,1.5 0 0,1 -1.5,-1.5v0a1.5,1.5 0 0,1 1.5,-1.5z",
+    "glad": "M15.3,33.74A9.18,9.18 0 0,1 31.7,33.74A1.9,1.9 0 0,1 28.3,35.46A5.38,5.38 0 0,0 18.7,35.46A1.9,1.9 0 0,1 15.3,33.74zM33.8,32.94A7.5,7.5 0 0,1 47.2,32.94A1.9,1.9 0 0,1 43.8,34.66A3.7,3.7 0 0,0 37.2,34.66A1.9,1.9 0 0,1 33.8,32.94z",
+    "alert": "M15.8,31a7.2,7.2 0 1,0 14.4,0a7.2,7.2 0 1,0 -14.4,0zM33.8,31a7.2,7.2 0 1,0 14.4,0a7.2,7.2 0 1,0 -14.4,0z",
+    "sleep": "M15.3,32.26A9.18,9.18 0 0,0 31.7,32.26A1.9,1.9 0 0,0 28.3,30.54A5.38,5.38 0 0,1 18.7,30.54A1.9,1.9 0 0,0 15.3,32.26zM33.8,33.06A7.5,7.5 0 0,0 47.2,33.06A1.9,1.9 0 0,0 43.8,31.34A3.7,3.7 0 0,1 37.2,31.34A1.9,1.9 0 0,0 33.8,33.06z",
+    "blink": "M23.2,30.7h6.6a1.3,1.3 0 0,1 1.3,1.3v0a1.3,1.3 0 0,1 -1.3,1.3h-6.6a1.3,1.3 0 0,1 -1.3,-1.3v0a1.3,1.3 0 0,1 1.3,-1.3zM35.5,30.7h4a1.3,1.3 0 0,1 1.3,1.3v0a1.3,1.3 0 0,1 -1.3,1.3h-4a1.3,1.3 0 0,1 -1.3,-1.3v0a1.3,1.3 0 0,1 1.3,-1.3z"
+  },
+  "working": [
+    "measure",
+    "load",
+    "read",
+    "write"
+  ],
+  "motion": {
+    "holdMs": 1000,
+    "blinkMs": 120,
+    "gladMs": 2000
   },
   "small": null
 } as const satisfies {
   box: readonly number[];
   shapes: readonly LogoShape[];
-  moods: Record<LogoMood, readonly LogoHole[]>;
+  faces: Record<LogoFace, string>;
+  working: readonly LogoMood[];
+  motion: { holdMs: number; blinkMs: number; gladMs: number };
   small: { below: number; shapes: readonly LogoShape[] } | null;
 };
 

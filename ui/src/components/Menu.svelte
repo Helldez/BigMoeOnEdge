@@ -132,7 +132,7 @@
     padding: 0 var(--s2);
     gap: var(--s1);
     border-radius: var(--radius-sm);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 550;
     box-shadow: none;
     max-width: 13rem;
@@ -231,10 +231,10 @@
     gap: 2px;
   }
   .label {
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .desc {
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     font-weight: 400;
   }
@@ -254,7 +254,7 @@
     box-shadow: none;
     background: transparent;
     font-weight: 500;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .menu-foot :global(button:hover) {
     background: var(--hover);

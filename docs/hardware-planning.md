@@ -354,8 +354,9 @@ measurement instead of a guess ([measured-planning.md](measured-planning.md#step
 
 - **The trial.** `--trial-threads N[,M]` names one or two decode thread counts to try against
   `--threads`; the plan picks the ones nearest the incumbent among the running sums of the core
-  classes (where a barrier starts waiting on a slower class), every core, and half of them where all
-  are alike, less a count above the incumbent that the plan's own thread sweep measured short of the
+  classes (where a barrier starts waiting on a slower class), every core, and one thread per physical
+  core where all are alike (the cores over the hardware threads each one runs, as the kernel's
+  topology reports them; half the cores where it reports nothing), less a count above the incumbent that the plan's own thread sweep measured short of the
   margin over it: the sweep ran it with every core to itself, a decode runs it beside the expert
   reads, so a count that could not win alone cannot win there (on a phone, eight threads against
   four, every core, decoded each token about twenty times slower). A count below the incumbent is
@@ -421,8 +422,8 @@ anyone looked at all, so the plan keeps three answers apart: *this machine has n
 *this build carries none*, and *nobody went to look*.
 
 None of this writes a backend or forks one. Every backend comes from ggml; the planning rules ask
-about **properties** — `host_memory`, `host_buffer`, `host_ptr_buffers`, `needs_repack`,
-`runs_expert_op`, `identity_ok` — and never infer hardware from a name. An adapter may match a
+about **properties** — `shares_host_memory`, `host_buffer`, `host_ptr_buffers`, `needs_repack`,
+`runs_expert_op`, `runs_expert_view`, `identity_ok` — and never infer hardware from a name. An adapter may match a
 backend's public device description to a native API's device identity before recording a property,
 as the Metal memory-topology probe does above. That is how an NPU with two native quant formats
 excludes itself without a line in the rules written for it.
@@ -554,6 +555,7 @@ ranking's `cache-off`, so a plan never holds a cache it says is off.
 | residency budget: how much this process may hold | the regime, and the cache budget |
 | headroom: how much of it can be KEPT | the same two, when it has been measured rather than reported |
 | core classes, fastest first | `--threads`: a barrier waits for its slowest participant |
+| hardware threads per physical core | the thread trial's one-thread-per-core candidate on cores that are alike |
 | the decode itself, timed in alternating windows of the first answer (kept as a verdict) | `--threads` and `--overlap` on the next load; the candidates `--trial-threads` tries |
 | whether a device executes over a host buffer | whether streamed experts could be computed on it |
 | host memory bandwidth, and a device's | whether moving that compute is worth anything |
@@ -681,6 +683,7 @@ alone is how a plan comes to ask for locks the machine stops granting part way.
 |---|---|---|
 | context and compute buffers | llama.cpp's own projection for this model and context | holdable |
 | projector (a run with an `mmproj` file) | the file's size: llama.cpp's library holds it whole to read images, on a device where the run uses one and on the host otherwise. On a device with memory of its own the capacity fitter is told to leave that room before it places a layer, so the layer count and the spare it reports already account for it (a placement with no such reservation charges it off the device cache instead); on a device whose memory is the host's it is the host's row | holdable |
+| LoRA adapter (a run with `--lora`) | the file's size: its weights are held whole beside the weights they change, so it is charged where the projector is, the same way | holdable |
 | context checkpoints (a chat run) | `--ctx-checkpoints` copies of the context's fixed part: llama.cpp's projection at the context and at half of it, twice the half less the whole (a recurrent state; nothing for a context that is all attention). A sliding window is the window's cells, from the file, at what a cell costs, read off the projections at two graph widths: the fixed part would also count the ubatch of cells the window's cache holds beyond itself, which a checkpoint does not copy (106 MiB measured on Gemma 4 26B-A4B, where the fixed part at an 8192-wide graph was 744) | holdable |
 | a device armed for prefill | two of the model's largest expert layer, plus the compute buffer llama.cpp projects for that device, or, for one it never places layers on (such as an NPU), the host's own at the same width, since the session hands it the same graph (charged nothing, a phone's NPU reserved 450 MiB the plan never saw and the load did not finish) | holdable; lockable too where its buffers are |
 | dense set | the gguf | holdable; lockable if it is pinned |
@@ -690,7 +693,8 @@ The order is the order of what a byte is worth. The fixed rows come off the top 
 chooses them. The dense set is next because it is read whole on every token, and it is pinned
 **whole or not at all**: a set pinned part way is reclaimed from the part that was refused, on
 every token. Where it does not fit the lockable total it is held as ordinary memory and the plan
-says how far short it fell. The cache takes the rest, and where it can be locked in place it is
+says how far short it fell. A platform that publishes no total can still refuse during the load; the
+engine then gives back what it had pinned and copies the set whole. The cache takes the rest, and where it can be locked in place it is
 sized to what can be locked rather than to what can be held — a byte past that is one the machine
 is free to take back.
 
@@ -1152,6 +1156,10 @@ asks the caller nothing. It costs about a second of a load already measured in s
 on the desktop it was validated on - against a lane count worth 12% of every token afterwards.
 `--no-probe-io` opts out for a caller that must not touch the drive at all.
 
+On a phone with slow storage it costs far more, so the server keeps what it measured on a model file
+while it runs, and an auto load of that file plans from it (`AutoPlanOptions::known_storage`). A plan
+a person asks for always measures.
+
 It reads the file the experts are in (`ModelProfile::expert_file`), which on a model split into
 shards is not the file the caller names: the first shard can be metadata alone. Read there, an 85
 GB model in three files answered 101906 MiB/s from a 5 MB file the drive had in its own cache, and
@@ -1499,10 +1507,30 @@ of the device's own, so the reserve holds part of it and the host's pool holds w
 held, no more. The stream behind it keeps its own cache. On a machine whose firmware gave the GPU
 96 GiB as one heap and whose system counts about 32, the cache is the stream's plus 95 GiB.
 
+The device has a bound of its own besides the host's pool: what its backend says it can still take
+(`memory_free`, as `ggml_backend_dev_memory` reports it, less the room the fitter leaves on every
+device: `device_bound`). Every layer computes there, so the weights the experts leave, the whole
+context and the compute buffer sit beside the cache, and the cache gets what is left of that bound
+beside them (`held_with_every_layer`). On a 16 GB unified-memory desktop the driver keeps a working set
+of 12.1 GiB; a cache sized from the host's 12.9 GiB available alone came to 8.8 GiB, the device then held
+70 MiB past its working set, every allocation was accepted and the first command buffer failed (#860).
+The bound is each backend's own figure, read the same way for all of them: a live working set or heap
+budget where the backend has one, a fixed total where it has only that, and nothing where it reports 0
+(such a device is held to the host's figures alone). Where what is left falls short of a token cycle,
+the stream stays and the plan says why.
+
 Measured on a 16 GB unified-memory laptop with Qwen3.8-Flash-Next Q2_0 (62 GB file, 32 GB of
 experts): the stream decoded at 3.6-6.3 tok/s and the device from a 5 GB cache at 13.6-13.9, the text
-identical; priced at 15.1. On a 12 GB phone the rule does not apply: its GPUs either do not
-reproduce the cores' result or do not run the model's expert matmul.
+identical; priced at 15.1.
+
+A request is its prompt too. Where loads timed a prompt on both sides, a request's whole time decides.
+Before that the decode decides, less what the device's prompt lags by: the probe applies a real layer of
+the model as wide as a prompt on every processor, and a device slower there than what computes the
+stream's prompts (the prefill device, else the cores) costs a request the difference, for the prompt
+tokens this machine's requests bring (`add_prompt_lag`). That price is of the compute alone, the least a
+prompt can take, so it only rules a device out. On a 12 GB phone one GPU was priced at 15.8 tok/s against
+10.4 on the cores and probed at 0.04x of them on a prompt. Weighed on the decode, it was served: a
+48-token prompt took 40 s, and a 733-token one lost the device.
 
 A prompt wider than the cache serves (32 tokens) reads most of a layer's experts each pass; the ones
 the cache does not hold are filled into the graph's copy on the same lanes, from the file, instead of
@@ -1532,7 +1560,47 @@ phone. A size not read is not one the lend can be shown to fit, so it stays off 
 writes the device's memory and uploaded on the backend's queue elsewhere (gate G25g runs it on a device
 of the second kind, G25h on one of the first where the build has one: misses filled in place, read ahead
 in the background, every background fill held back so that a lookup that reads a slot before its fill
-lands fails the gate).
+lands fails the gate, each run against the same cache filled by copies).
+
+How the misses reach the slots is a fact of the device, `miss_fill`, asked of its backend where the
+devices are listed: the function the backend's registry exports for it
+(`ggml_backend_buffer_get_host_base`), the same one llama.cpp's cache asks for. Where it exports one the
+fill lanes read straight into the slots (InPlace). Where it exports none (the Snapdragon NPU's, whose
+buffers the host can write but whose weights it lays out its own way as they arrive) the cache is
+filled staged (#877): the lanes read each miss into host staging, and llama.cpp uploads it through the
+backend's own write. The plan prices that miss at the lanes' rate and the upload's one after the other
+(`ComputeDevice::upload_rate_gibs`, from the device's own host memory where it offers one: the
+device probe measures the upload for such a device even when it shares the host's memory, since the
+backend's write is the cost), arms no read-ahead (llama.cpp reads ahead only into slots the host
+writes in place), and the session's log says `staged`. A staged read bypasses the system's file cache
+as the lanes always do, so a miss the file cache used to serve to the mapping's copy now reads flash:
+the load times its decode, and the measured side decides.
+
+Without the fill (no lanes, typed by hand, or a session whose install was refused) the cache copies
+each miss out of the model's mapping, whose expert pages were handed back at load, so the copying
+thread faults the miss in alone. Before the staged fill, that was every miss on such a device. The
+storage probe times that path
+itself, `mapped_copy_mibs`: it maps the expert file, hands the pages of a few expert slices back with
+the engine's own calls (out of the mapping and out of the system's cache of the file), and copies
+each slice on one thread, at most 64 slices or one second (offsets drawn across the experts' spans,
+past what the mapped read arm warmed). The plan prices a copied miss at that rate, and where it was
+not measured at the storage's one-lane rate at the expert slice, saying it is unmeasured. A system
+that cannot drop a file's cache (Darwin, Windows) leaves it unmeasured: the copy would time memory,
+and a second plan what the first read in. On a 16 GB laptop, before that rule, the first run copied
+at 850 MiB/s against 2843 for one lane at the slice, and the second at 16855. On a 12 GB phone
+with a Snapdragon NPU the cache side was priced on the best lanes at about 22 tok/s and decoded at 5.5
+to 8.4, each token's time 67 ms plus 270 us per major fault (#876), which the staged fill above
+replaces (its phone run is owed).
+
+What a decode here measured comes first. The probe counts the major faults its copies took
+(`mapped_copy_fault_bytes`, the bytes one fault moves on that path: a page, or a page and what the
+kernel read ahead), and a load that timed its decode fits the seconds a step spent per fault
+(`MeasuredKnobs::decode_fault_s`, [measured-planning.md](measured-planning.md#step-5-the-decodes-own-cost-the-coefficient-a-runs-counters-correct)).
+A copied miss is priced at the decode's rate (bytes per fault over seconds per fault) where both are
+known, else at the probe's copy, else at the one-lane rate (`miss_read`, the one place a miss's rate is
+chosen, its words saying which). A platform that counts no faults leaves the decode's figure unmeasured.
+The rate the lanes read at during a decode scales the whole storage curve down the same way
+(`StorageFacts::rate_scale`, the `read-rate` line).
 
 ### A model held in memory, on a device that shares it
 
@@ -1594,8 +1662,8 @@ is asked on the plan as it will serve, after every other rule, and only where:
 - the model has a draft (`draft_options`): its own head, inside the file or in a file of its own the
   front-end paired with it (`ModelProfile::mtp_head_file`: an `--mtp-head` typed with `--auto` and without
   `--mtp`, `plan.facts.head-file`), and a draft model the front-end paired with it
-  (`ModelProfile::drafter`). The server pairs the draft model of the model's folder from the headers
-  (`drafter_for`); with the CLI, a `--drafter-file` typed with `--auto` and without `--drafter` is the
+  (`ModelProfile::drafter`). The server pairs either file of the model's folder from the headers
+  (`companion_for`); with the CLI, a `--drafter-file` typed with `--auto` and without `--drafter` is the
   pairing (`plan.facts.drafter`). A head's file is placed by the plan made again with it armed
   (`place_draft_file`). The engine never looks for a file;
 - the side keeps a verify's reads in memory (`verify_reads_held`): the model held whole, or a device
@@ -1638,11 +1706,20 @@ record's 256 tokens are in, then nothing. The next plan prices on it. It records
 times nothing, so no measured rate carries those barriers: until then the loads that time a side decide
 unpriced, and the record comes with the first load that times none.
 
-Then, one side a load:
+Then, one draft a load:
 - **A draft not timed:** the load arms it and times its decode: the head first (`--trial-spec 1`),
   then the draft model (`--trial-spec 2`, `spec = drafter` with the paired file, on the device that
   computes it fastest, [below](#where-a-draft-file-is-computed)).
-- **Every draft timed, not the decode without one:** the next load times it (`--trial-spec 0`).
+- **The decode without a draft** is timed by that same load, never by one of its own: once the cache has
+  settled, windows of the answer alternate drafting and skipping the draft, A B A B like the thread
+  count's ([measured-planning.md](measured-planning.md)), and the decode without one is kept at the
+  drafting side's rate times what those windows measured between them, its prompt rate at the prompts
+  less the draft's walk of them (`RunSummary::prefill_draft_seconds`). A skipped step is one token, the
+  draft context still catching up, so nothing reopens. A load of its own without a draft served every
+  answer on the slower side: on a rented 32 GB card holding Qwen4-35B whole the head decoded 341 and
+  279 tok/s, and the load after, timing no draft, 204 on both prompts (#887). Where every draft is timed
+  and the decode without one is not (a record from before, or answers that ended before the windows),
+  the fastest draft is timed again.
 - **All timed:** the fastest draft stays only where it serves a request faster than none by
   `PlannerPolicy::min_draft_win` (10%). A draft is not free when it does not win: its context holds
   memory beside the model.
@@ -1658,9 +1735,12 @@ machine's mix decides (`request_mix`: its prompt tokens per decoded token, the d
 until the machine's own requests replace it), weighed by the same rule as every decision fixed at load
 (`request_costs`, `challenger_wins` in `bmoe/serving_side.h`). The prompts are weighed only where the
 two rates were measured on prompts alike in length, within a doubling of each other
-(`prompt_lengths_alike`; each rate keeps its length as `*_prompt_at`), since a prompt's rate grows with
-its length; otherwise, and where one side's prompt is not timed, the decode decides, and no load is
-opened only to time a prompt. A drafting load's decode rate counts the draft's own passes
+(`prompt_lengths_alike`; each rate keeps its length as `*_prompt_at`), and within a doubling of the
+prompt a request brings (`prompt_rate_answers`, against `request_mix`'s prompt), since a prompt's rate
+grows with its length; otherwise, and where one side's prompt is not timed, the decode decides, and no
+load is opened only to time a prompt. On a rented 32 GB card holding Qwen4-35B whole both prompts were
+timed on 44-token prompts while the default mix priced a request at 2857 prompt tokens, and the head,
+306 tok/s against 168, was turned off as a request 0.96x as long with it (#887). A drafting load's decode rate counts the draft's own passes
 (`RunSummary::mtp_draft_s_per_token`), which the decode's wall clock leaves out: read without them, the
 head on that pair of cards was kept at 153 tok/s instead of 107.
 
@@ -1703,8 +1783,21 @@ first context (the device answer check's) left ~300 MiB missing, and a cache siz
 memory then left a draft's 17 MiB of KV short. The session reads the device's free memory before its
 first context and again once that context is freed, and keeps the difference
 (`MeasuredKnobs::device_pool_residue_mb`, the most any load found). The plan leaves that much free beside
-the cache (`device-cache-headroom-mb`). On the load that measures it first, the cache it opens leaves the
-part of it the plan did not. The compute
+the cache (`device-cache-headroom-mb`), and on top of it what a pass takes while it is computed.
+On the load that measures it first, the cache it opens leaves the part of it the plan did not.
+
+**What a pass takes while it is computed.** A backend allocates memory of its own in the middle of a
+graph: the input converted to the weights' format, the rows sorted by expert. It grows to the widest
+pass run, no context accounts for it, and llama.cpp has no failure to return there, so a device without
+the room ends the process. How much is a property of the backend, the model's shapes and formats and the
+width, so it is measured: the device probe multiplies the matrices of one of the model's own layers at the
+widest pass a plan gives a device and at half of it, and reads the device's free memory each time with its
+own buffers freed (`ComputeDevice::pass_work_bytes`, `pass_work_half_bytes`). The plan takes it at the
+graph's width, for each card that holds layers. Only a device with memory of its own is charged; elsewhere
+the host's ledger holds it. On a rented 12 GB card with a 35B-A3B model at Q4 the probe read 190 MiB at
+8192 tokens and 118 at 4096. A cache that left only the 60 MiB kept after a context, with the model's MTP
+head beside it, ended the process on the first 11.8k-token prompt.
+The compute
   is the slope times the width, without the target's intercept: that intercept belongs to the target's
   graph of every layer. On that card the target reserved 3035 MiB at 8192 positions and its DFlash
   drafter 32 MiB at 32.
@@ -1765,13 +1858,15 @@ measured choice only, made once a load has timed it there.
   host, lowest first, never a layer's dense part, which the target reads its hidden states through. The
   price: a verify then reads that share of its experts at the host's rate, and from flash where the host
   would hold more than it may. Without a record, a verify's reads are bounded by its positions' tokens.
-  The charge is the draft's weights and its blocks' KV where the fitter measured the draft beside the
-  model, and all of it from the file and its header (`draft_device_bytes`: weights, KV, compute at its
-  width, the layer input) where the fitter never saw it or could not measure it. The fitter does not
+  The charge is the draft's weights, its blocks' KV and the target's rows it reads (`target_rows_bytes`:
+  the target allocates them after both contexts, so no measurement holds them) where the fitter measured
+  the draft beside the model, and all of it from the file and its header (`draft_device_bytes`: those and
+  the compute at its width) where the fitter never saw it or could not measure it. The fitter does not
   say when it could not: it catches its own failure to measure the extra model and fits the main one
-  alone. A DFlash drafter is one such file, since its context needs the target's. On a 32 GB card it
-  gave 28.9 GB to the model's layers, and the drafter then ran out of memory on the card. So the
-  placement probe measures a draft file first, the way the fitter would, and a measurement that fails
+  alone. On a 32 GB card it gave 28.9 GB to the model's layers, and a DFlash drafter, whose context needs
+  the target's and could not be measured then, ran out of memory on the card. So the
+  placement probe measures a draft file first, the way the fitter does since the 0.60 base (no_alloc,
+  beside the target's context), and a measurement that fails
   leaves the draft out of the fit (`Placement::fitted_with_draft` false, said in the placement's
   outcome).
 - **Several devices.** The one with the cheapest pass and room is taken, and `draft-device` names it.
@@ -1828,7 +1923,10 @@ on its cores before.
 **Every move of a whole model onto such a device has the cores behind it.** Sharing the host's
 memory does not mean the device may allocate all of it: a driver can keep a ceiling of its own
 (an integrated GPU allowed 7.8 GiB of a 16 GB laptop's memory refused a 9.3 GiB model the plan held
-whole, and the load ended there). So a plan that moves a model onto the device, compared or already
+whole, and the load ended there). Where the backend states that ceiling, the plan reads it first: a
+device whose backend says it can take less than the model whole, its context and compute buffer, past
+the fitter's margin, is not a candidate (`device_bound`). A ceiling the backend does not state is met
+only by a load. So a plan that moves a model onto the device, compared or already
 confirmed, carries the same configuration on the cores as its other part (`back_with_cores`, one
 definition shared with the session: `held_on_cores`), unless it carries the streaming plan already.
 Where the device cannot open the model the session opens that part in the same load and keeps the
@@ -1921,6 +2019,24 @@ Out of its scope: a model that streams. Its experts live in memory the streamer 
 device is handed (`note_expert_compute`), so there the device keeps the prompt alone (the prefill
 plan above) and the decode stays on the cores. A device with memory of its own goes through the
 fitter as before.
+
+### A device named by hand
+
+"Writing the answer" (`--devices NAME`) is a wish the plan follows where it can, not only a
+permission. On a device that reads the host's memory, the two rules above then weigh the named devices
+alone and skip the price: the model goes there if the device can hold it whole, or compute a streamed
+model from a cache, even where the cores are faster. What guards the result stays: a device whose
+answers differed, that failed its check, or whose loads failed here gets nothing, and the load still
+compares its answers and reopens on the cores where they differ. A device with memory of its own keeps
+the layers the capacity fitter gives it.
+
+Layers on a device and another device for the prompt exclude each other (`--prefill-device` loads as
+the model's only device). The same device named for both is one placement, which reads the prompt too;
+a different one for the prompt keeps its place, and the cores write the answer.
+
+Where a named device gets no layer, the `devices` line of the plan is marked `unmet` and carries the
+first fact that kept it out, recorded by the rule that refused it, with what runs instead. Every form
+shows that sentence on the setting.
 
 ## Architecture
 
@@ -2021,7 +2137,7 @@ The logical flow, as implemented. Diamonds are decisions.
  +--------------------------------+-------------------------------+
                                   v
  +----------------------------------------------------------------+
- | llama.cpp + ggml (upstream + one commit, the expert-ready hook) |
+ | llama.cpp + ggml (upstream + the fork commits of docs/seam.md)  |
  | CPU . CUDA . Metal . Vulkan . ROCm . SYCL . OpenCL             |
  +----------------------------------------------------------------+
 

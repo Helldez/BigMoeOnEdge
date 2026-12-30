@@ -344,6 +344,44 @@ static void reasoning_budget_checks(common_chat_templates * tmpls,
         return free;
     };
     {
+        // #938: the flag is inert and the template rejects an off level. Exercise the
+        // handler's actual close, including a model that opens its span during generation.
+        auto t = common_chat_templates_init(nullptr, R"jinja(
+{%- set level = reasoning_effort | default('high', true) -%}
+{%- if level not in ['low', 'high', 'max'] -%}{{ raise_exception('bad level') }}{%- endif -%}
+{{- 'effort=' + level -}}
+{%- for m in messages -%}
+  {%- if m.role == 'system' -%}[SYSTEM_PROMPT]
+  {%- elif m.role == 'user' -%}[INST]{{ m.content }}[/INST]
+  {%- elif m.tool_calls -%}[TOOL_CALLS][ARGS]
+  {%- elif m.reasoning_content -%}[THINK]{{ m.reasoning_content }}[/THINK]
+  {%- endif -%}
+{%- endfor -%})jinja");
+        const auto ctl = detail::probe_think_control(t.get());
+        const auto caps = detail::template_effort_levels(t.get());
+        check(ctl == ThinkControl::None, "the template cannot switch reasoning off");
+        GenerateRequest req;
+        req.think = false;
+        common_chat_templates_inputs in;
+        common_chat_msg user;
+        user.role = "user";
+        user.content = "hi";
+        const auto policy = detail::resolve_thinking(req, ctl, caps);
+        detail::build_turn_inputs(in, {user}, policy.think, ctl, policy.effort);
+        const auto cp = common_chat_templates_apply(t.get(), in);
+        check(cp.prompt.str().find("effort=low") != std::string::npos, "off selects the lowest effort");
+        check(cp.thinking_start_tag == "[THINK]" && !cp.thinking_end_tags.empty() &&
+                  cp.thinking_end_tags.front() == "[/THINK]",
+              "the handler publishes the matching close first");
+        detail::ReasoningBudget b;
+        b.init(cp, vocab, policy.budget);
+        for (auto token : common_tokenize(vocab, cp.thinking_start_tag, false, true))
+            b.accept(token);
+        std::string forced;
+        check(walk(b, forced) == 0 && forced == "[/THINK]" && b.forced() == LLAMA_TOKEN_NULL && b.allows(prose.front()),
+              "off closes the model's own span immediately and frees the answer");
+    }
+    {
         detail::ReasoningBudget b;
         b.init(thinking, vocab, -1);
         check(!b.active(), "budget -1: no limit, nothing armed");
@@ -384,7 +422,26 @@ static void reasoning_budget_checks(common_chat_templates * tmpls,
     }
 }
 
+// A cut uses a message boundary, never part of an image or half of a tool exchange.
+static void window_messages() {
+    ChatMessage old{"user", image_marker()}, kept{"user", image_marker()};
+    old.images = {{"old image"}};
+    kept.images = {{"kept image"}};
+    ChatMessage a{"assistant", ""};
+    a.tool_calls = {{"id", "lookup", "{}"}};
+    ChatMessage t{"tool", "found"};
+    t.tool_call_id = "id";
+    const std::vector<ChatMessage> messages{{"system", "keep"}, old, a, t, kept, a, t};
+    std::vector<ChatImage> images;
+    const auto out = detail::to_common_messages(messages, 4, &images);
+    check(out.size() == 4 && out[0].content == "keep" && out[1].role == "user" && out[1].content == image_marker() &&
+              out[2].tool_calls.size() == 1 && out[3].tool_call_id == out[2].tool_calls[0].id && images.size() == 1 &&
+              images.front().bytes == "kept image",
+          "the kept system, latest user, call, result and image all belong to the new window");
+}
+
 int main() {
+    window_messages();
     completed_json_checks();
     const std::string tmpl = read_file(BMOE_QWEN3_TEMPLATE_PATH);
     check(!tmpl.empty(), "the vendored template is readable");
@@ -413,6 +470,17 @@ int main() {
     const std::string p1 = cp.prompt.str();
     check(has(p1, "read_file") && has(p1, "Read a file from disk") && has(p1, "You fix code."),
           "the template describes the tool and keeps the system message");
+
+    // A turn that may not call: the prompt is the one the next turn renders for the same history, which a
+    // sentence of the turn's own in the user's message would not be.
+    common_chat_templates_inputs no_call;
+    detail::build_turn_inputs(no_call, detail::to_common_messages(convo), false, ThinkControl::Template);
+    detail::add_tools(no_call, tools, ToolChoice::None, std::nullopt, parallel);
+    common_chat_templates_inputs hinted = no_call;
+    hinted.prompt_hints = true;
+    const std::string quiet = common_chat_templates_apply(tmpls.get(), no_call).prompt.str();
+    check(quiet == p1 && common_chat_templates_apply(tmpls.get(), hinted).prompt.str() != p1,
+          "tool_choice none leaves the prompt as it is, so the cached prefix holds");
 
     // No tools on offer: the same conversation renders without them.
     common_chat_templates_inputs bare;

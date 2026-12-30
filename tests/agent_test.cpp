@@ -106,6 +106,8 @@ struct Turn {
     // The calls also travel with the tokens, half written on the first: what a model writing a
     // long call looks like to the agent (TokenMetrics::tool_calls).
     bool stream_calls = false;
+    bool trimmed = false; // the real session reported dropping the oldest user/assistant pair
+    std::optional<ThinkingFallback> fallback{};
 };
 
 struct Script {
@@ -113,7 +115,7 @@ struct Script {
     std::deque<Turn> turns;
     Turn fallback{"(the script ran out)", {}, false};
     std::vector<GenerateRequest> requests;
-    int n_ctx = 32768;
+    std::atomic<int> n_ctx{32768};
     std::condition_variable before_token_cv;
     bool before_token_started = false;
     bool before_token_release = false;
@@ -184,7 +186,12 @@ public:
         r.cancelled = cancelled_.exchange(false) || (req.stop && req.stop->load());
         r.generated_text = t.text;
         r.tool_calls = t.calls;
+        if (t.trimmed && req.trim_chat_history) {
+            r.dropped_messages = 2;
+            r.dropped_turns = 1;
+        }
         r.summary.n_generated = 2;
+        r.summary.thinking_fallback = t.fallback;
         return r;
     }
     DecideResult decide(const DecideRequest &) override { return {}; }
@@ -514,20 +521,90 @@ static void loop_tests() {
         check(!rig->agent->stop(c), "stop with nothing running is false");
     }
     {
-        auto rig = std::make_unique<Rig>();
-        // Each call new (another pattern each round), so only the round limit stops it, not the
-        // repeat rule.
+        // #947: after its rounds the run pauses on a keep-going card; yes goes on in the same run,
+        // no stops it. Each call new (another pattern each round), so only the round limit stops it,
+        // not the repeat rule.
+        static constexpr int limit = 4; // static: MSVC wants a local captured, even a constant one
+        auto rig = std::make_unique<Rig>(true, true, [](AgentDeps & d) {
+            d.config = [] {
+                RunConfig c;
+                c.agent_rounds = limit;
+                return c;
+            };
+        });
         std::vector<Turn> calls;
-        for (int i = 0; i < k_max_rounds_per_message + 5; ++i)
+        for (int i = 0; i < 3 * limit; ++i)
             calls.push_back({"", {call("file_glob_search", {{"path", "."}, {"include", "*." + std::to_string(i)}})}});
         rig->say(calls);
         const std::string c = rig->conversation("full");
         json item;
         rig->agent->send(c, "loop forever", json::array(), false, false, item);
-        check(rig->wait_done(c, 20s), "a model that never stops calling is stopped");
-        check(rig->requests() == (size_t) k_max_rounds_per_message, "after exactly the round limit");
+        check(rig->wait_state(c, "waiting") && rig->requests() == (size_t) limit,
+              "keep going: after its rounds the run waits, in full mode too");
+        const json card = rig->items_of(c, "tool").back();
+        check(card.value("tool", "") == "keep_going" && card.value("state", "") == "waiting" &&
+                  !card.contains("call_id"),
+              "keep going: on a card that is no call");
+        const std::string first = rig->waiting_item(c);
+        check(rig->agent->approve(c, first, true).ok(), "keep going: yes is taken");
+        // The second card, not the first one still read as waiting before the run wakes.
+        std::string second;
+        for (int i = 0; i < 2500 && (second.empty() || second == first); ++i) {
+            std::this_thread::sleep_for(2ms);
+            second = rig->waiting_item(c);
+        }
+        check(!second.empty() && second != first && rig->requests() == (size_t) (2 * limit),
+              "keep going: yes runs as many rounds again in the same run");
+        for (const ChatMessage & m : rig->last_request().messages)
+            check(m.content.find("Keep going?") == std::string::npos, "keep going: the model never sees the card");
+        check(rig->agent->approve(c, second, false).ok(), "keep going: no is taken");
+        check(rig->wait_done(c), "keep going: no ends the run");
+        check(rig->requests() == (size_t) (2 * limit), "keep going: and asks the model nothing more");
         const json notes = rig->items_of(c, "notice");
-        check(!notes.empty() && notes[0].value("level", "") == "warn", "with a warning that says so");
+        check(!notes.empty() &&
+                  notes[notes.size() - 1].value("text", "").find("Send another message") != std::string::npos,
+              "keep going: a notice says how to go on");
+    }
+    {
+        // A scheduled task has nobody to ask: it stops at the limit, with a warning, as before #947.
+        static constexpr int limit = 3;
+        auto rig = std::make_unique<Rig>(true, true, [](AgentDeps & d) {
+            d.config = [] {
+                RunConfig c;
+                c.agent_rounds = limit;
+                return c;
+            };
+        });
+        json task{{"id", "t1"},
+                  {"title", "loop"},
+                  {"prompt", "loop forever"},
+                  {"workspace", rig->workspace_id},
+                  {"mode", "full"},
+                  {"route", "local"},
+                  {"schedule", {{"kind", "daily"}, {"at", "03:00"}}},
+                  {"enabled", true},
+                  {"created", now_s()}};
+        rig->store->put_task(task);
+        std::vector<Turn> calls;
+        for (int i = 0; i < limit + 5; ++i)
+            calls.push_back({"", {call("file_glob_search", {{"path", "."}, {"include", "*." + std::to_string(i)}})}});
+        rig->say(calls);
+        check(rig->agent->run_task("t1").ok(), "keep going, task: it runs");
+        json t;
+        for (int i = 0; i < 2500; ++i) {
+            rig->store->task("t1", t);
+            if (t["last_run"].value("outcome", "") != "running") break;
+            std::this_thread::sleep_for(2ms);
+        }
+        check(rig->requests() == (size_t) limit && t["last_run"].value("denied", 0) == 0,
+              "keep going, task: it stops at the limit, and that is no refused step");
+        const std::string cid = t["last_run"].value("conversation", "");
+        bool asked = false;
+        for (const json & it : rig->items_of(cid, "tool"))
+            asked = asked || it.value("tool", "") == "keep_going";
+        const json notes = rig->items_of(cid, "notice");
+        check(!asked && !notes.empty() && notes.back().value("level", "") == "warn",
+              "keep going, task: no card, a warning instead");
     }
     {
         auto rig = std::make_unique<Rig>();
@@ -544,6 +621,72 @@ static void loop_tests() {
         check(rig->items_of(c, "assistant").back().value("text", "") == "Read it.",
               "and the run goes on to its answer");
         check(rig->items_of(c, "notice").size() == 1, "a notice says the results were shortened");
+        check(!rig->last_request().trim_chat_history, "workspace agents still own their compaction");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("ask", false);
+        Turn trimmed{"second reply", {}};
+        trimmed.trimmed = true;
+        rig->say({{"first reply", {}},
+                  trimmed,
+                  {"third reply", {}},
+                  {"fourth reply", {}},
+                  {"restored", {}},
+                  trimmed,
+                  {"restored again", {}},
+                  {"legacy", {}},
+                  {"edited", {}}});
+        rig->script.n_ctx = 1024;
+        json item;
+        const auto send = [&](const char * text) {
+            rig->agent->send(c, text, json::array(), false, false, item);
+            check(rig->wait_done(c), "the plain-chat turn finished");
+        };
+        for (const char * text : {"first", "second", "third"})
+            send(text);
+        const json notes = rig->items_of(c, "notice");
+        const json users = rig->items_of(c, "user");
+        check(notes.size() == 1 && notes[0].value("dropped_messages", 0) == 2 && users.size() == 3 &&
+                  notes[0].value("context_start", "") == users[1].value("id", ""),
+              "the visible transcript and exact trim notice survive the follow-up");
+        check(notes[0].value("context_size", 0) == 1024, "the boundary records the actual session size at trim");
+        auto req = rig->last_request();
+        check(req.trim_chat_history && req.messages.size() == 3 && req.messages.front().content == "second",
+              "the next turn reuses the saved window instead of resending discarded history");
+        rig->script.n_ctx = 512;
+        send("fourth");
+        req = rig->last_request();
+        check(req.messages.size() == 5 && req.messages.front().content == "second",
+              "a smaller context still uses the last window as a starting point");
+        rig->script.n_ctx = 8192;
+        send("fifth");
+        req = rig->last_request();
+        check(req.messages.size() == 9 && req.messages.front().content == "first" &&
+                  rig->items_of(c, "notice").size() == 1,
+              "enlarging the session restores the full transcript without a new trim notice");
+        rig->script.n_ctx = 512;
+        send("sixth");
+        json latest = rig->items_of(c, "notice").back();
+        check(latest.value("context_size", 0) == 512 && latest.value("context_start", "") == users[2].value("id", ""),
+              "a second trim records the boundary relative to the already retained turns");
+        rig->script.n_ctx = 768;
+        send("seventh");
+        req = rig->last_request();
+        check(req.messages.size() == 13 && req.messages.front().content == "first",
+              "outgrowing the newest boundary never falls back to an older larger boundary");
+        // Older on-disk notices have a boundary but no size. Try the full transcript rather than
+        // hiding those turns indefinitely; if it no longer fits, the engine can trim it again.
+        latest.erase("context_size");
+        rig->store->upsert_item(c, latest);
+        rig->script.n_ctx = 512;
+        send("eighth");
+        req = rig->last_request();
+        check(req.messages.size() == 15 && req.messages.front().content == "first",
+              "a legacy notice without its window size cannot pin an old boundary");
+        rig->agent->edit(c, users[0].value("id", ""), "changed", json::array(), false, false, item);
+        check(rig->wait_done(c) && rig->last_request().messages.size() == 1 && rig->items_of(c, "notice").empty(),
+              "editing from before the saved window removes its marker");
     }
     {
         // A file written over another: the model is told what it replaced, in counts.
@@ -636,6 +779,41 @@ static void loop_tests() {
         const GenerateRequest r2 = rig->last_request();
         check(r2.tools.empty() && r2.messages[0].role == "system" && r2.messages[0].content == "Be brief.",
               "chat only: the person's own system prompt is sent, and nothing else");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("full");
+        spit(rig->ws.path / "note.txt", "hello");
+        json item;
+        Turn first{"", {call("read_file", {{"path", "note.txt"}})}};
+        Turn last{"Done.", {}};
+        last.fallback = first.fallback = ThinkingFallback{0, "low", true};
+        rig->say({first, last});
+        check(rig->agent->send(c, "read", json::array(), false, false, item).ok() && rig->wait_done(c),
+              "thinking fallback: two rounds finish");
+        const auto notes = rig->items_of(c, "notice");
+        check(rig->requests() == 2 && notes.size() == 1 && notes.front().value("level", "") == "info",
+              "thinking fallback: one notice for a message of two rounds");
+        const auto again = [&](const ThinkingFallback & f) {
+            last.fallback = f;
+            rig->say({last});
+            return rig->agent->send(c, "hi", json::array(), false, false, item).ok() && rig->wait_done(c);
+        };
+        check(again(ThinkingFallback{0, "", true}) && rig->items_of(c, "notice").size() == 1,
+              "thinking fallback: the next message does not say it again");
+        check(again(ThinkingFallback{64, "", true}), "thinking fallback: a message under another limit finishes");
+        const auto limited = rig->items_of(c, "notice");
+        check(limited.size() == 2 && limited.back().value("text", "").find("64 tokens") != std::string::npos,
+              "thinking fallback: a limit that changed is told");
+        check(again(ThinkingFallback{0, "", false}), "thinking fallback: a message with no limit applied finishes");
+        const auto none = rig->items_of(c, "notice");
+        check(none.size() == 3 && none.back().value("level", "") == "warn",
+              "thinking fallback: a switch that did nothing warns");
+        const auto technical = [](const json & n) {
+            const std::string t = n.value("text", "");
+            return t.find("template") != std::string::npos || t.find("budget") != std::string::npos;
+        };
+        check(std::none_of(none.begin(), none.end(), technical), "thinking fallback: said in plain words");
     }
     {
         // #721: a message that does not say whether to think follows the Thinking setting, which the
@@ -1099,7 +1277,7 @@ static void config_edit_tests() {
               t == "model = \"gpt\"\n\n[profiles.x]\nmodel = \"y\"\n",
           "toml: removing both gives back the file");
 
-    // YAML: block mappings, a flow mapping on the path refused.
+    // YAML: block mappings.
     std::string y = "# hermes\nmodel:\n  default: gpt-5 # mine\n  provider: openrouter\nagent:\n  max_turns: 3\n";
     const std::string y0 = y;
     check(config_set(ConfigFormat::Yaml, y, {"providers", "bmoe"}, json{{"api", "u"}, {"models", {{"m", {{"n", 4}}}}}},
@@ -1110,9 +1288,50 @@ static void config_edit_tests() {
     check(config_set(ConfigFormat::Yaml, y, {"providers", "bmoe"}, std::nullopt, err) &&
               config_set(ConfigFormat::Yaml, y, {"providers"}, std::nullopt, err) && y == y0,
           "yaml: removing it gives back the same bytes");
-    std::string yf = "providers: {a: 1}\n";
-    check(!config_set(ConfigFormat::Yaml, yf, {"providers", "b"}, json(1), err) && yf == "providers: {a: 1}\n",
-          "yaml: a flow mapping on the path is refused, not rewritten");
+    // YAML's flow style (#966), wherever the braces open: a key is added inside them, the person's still
+    // reads, and removing it gives back the same bytes.
+    const std::string theirs = "http://10.0.0.2:1234/v1";
+    const std::vector<std::string> flows = {
+        // the whole file, over several lines and on one
+        "# mine\n{\n  providers:\n    {\n      other: {\n        baseUrl: " + theirs +
+            ", # kept\n        api: openai-completions\n      }\n    }\n}\n",
+        "{\n\tproviders: {\n\t\tother: {baseUrl: '" + theirs + "', models: [{id: a-b, on: true}]},\n\t},\n}\n",
+        "---\n{providers: {other: {baseUrl: " + theirs + "}}}\n",
+        "{\"providers\":{\"other\":{\"baseUrl\":\"" + theirs + "\"}}}",
+        // one key's value: on its line, closing at the key's indent, and on the line below
+        "a: 1\nproviders: {other: {baseUrl: " + theirs + "}} # mine\nz: 2\n",
+        "providers: {\n  other: {baseUrl: " + theirs + "}\n}\nz: 2\n",
+        "providers:\n  {\n    other: {baseUrl: " + theirs + "}\n  }\nz: 2\n",
+    };
+    for (const std::string & before : flows) {
+        std::string f = before;
+        const json ours = {{"api", "u: 1"}, {"models", json::array({json{{"id", "m"}, {"n", 4}}})}};
+        check(config_set(ConfigFormat::Yaml, f, {"providers", "bmoe"}, ours, err) &&
+                  config_get(ConfigFormat::Yaml, f, {"providers", "bmoe"}, v, err) && v && *v == ours &&
+                  config_get(ConfigFormat::Yaml, f, {"providers", "other", "baseUrl"}, v, err) && v && *v == theirs &&
+                  f.find("\nproviders:\n  bmoe") == std::string::npos,
+              "yaml flow: a key is added inside the braces: " + err + "\n" + f);
+        check(config_set(ConfigFormat::Yaml, f, {"providers", "bmoe"}, std::nullopt, err) && f == before,
+              "yaml flow: removing it gives back the same bytes: " + err + "\n" + f);
+    }
+    std::string yempty = "---\n{}\n";
+    check(config_set(ConfigFormat::Yaml, yempty, {"p"}, json(1), err) && yempty.rfind("---\n{", 0) == 0 &&
+              config_get(ConfigFormat::Yaml, yempty, {"p"}, v, err) && v && *v == 1,
+          "yaml flow: an empty mapping below a document marker is filled in below it: " + yempty);
+    std::string yclose = "model: {\n  default: x\n}\nz: 2\n";
+    check(config_set(ConfigFormat::Yaml, yclose, {"model"}, json("mine"), err) && yclose == "model: mine\nz: 2\n",
+          "yaml flow: a value in braces is replaced up to where they close: " + yclose);
+    check(config_get(ConfigFormat::Yaml, "p: {dir: 'C:\\it''s', n: 3, s: \"3\"}\n", {"p"}, v, err) && v &&
+              *v == json{{"dir", "C:\\it's"}, {"n", 3}, {"s", "3"}},
+          "yaml flow: quotes and numbers read as YAML's");
+    // What the reader does not know is refused, and the file left as it is.
+    for (const char * bad : {"providers: &a {x: 1}\n", "providers: {x: *a}\n", "{providers: {x: !t 1}}\n",
+                             "{providers: {x: 1}\n", "providers: {x: 1} y\n", "{providers: {x: 1}}\nmore: 1\n",
+                             "providers: [a, b]\n", "providers: {x: \"a\n  b\"}\n"}) {
+        std::string f = bad;
+        check(!config_set(ConfigFormat::Yaml, f, {"providers", "b"}, json(1), err) && f == bad && !err.empty(),
+              std::string("yaml flow: refused and left as it is: ") + bad);
+    }
     std::string ys = "list:\n- id: a\n  name: A\n- id: b\n";
     check(config_get(ConfigFormat::Yaml, ys, {"list"}, v, err) && v &&
               *v == json::array({json{{"id", "a"}, {"name", "A"}}, json{{"id", "b"}}}),
@@ -1280,6 +1499,9 @@ static void catalog_round_trip_tests() {
                  "\"version\": 1\n}\n"},
         {"toml", "model = \"gpt-5\"\nmodel_provider = \"openai\"\n\n[profiles.fast]\nmodel = \"x\"\n"},
         {"yaml", "# kept\nmodel:\n  default: gpt-5\n  provider: openrouter\nproviders:\n  other:\n    api: x\n"}};
+    // The same YAML settings in its flow style, which some agents and formatters write (#966).
+    const std::string yaml_braces = "# kept\n{\n  model: {default: gpt-5, provider: openrouter},\n  providers:\n    {\n"
+                                    "      other: {\n        api: x\n      }\n    }\n}\n";
     Connections conn(catalog, (data.path / "connections.json").u8string());
     ConnectFacts f = test_facts(home.path);
     f.vision = true;
@@ -1307,31 +1529,34 @@ static void catalog_round_trip_tests() {
     for (const json & c : catalog["clients"]) {
         if (!c.contains("files")) continue;
         ++agents;
-        const std::string id = c["id"];
-        std::map<std::string, std::string> files;
-        for (const json & file : c["files"]) {
-            const std::string path =
-                (home.path / file["path"].get<std::string>().substr(2)).make_preferred().u8string();
-            files[path] = before.at(file["format"]);
-            spit(fs::u8path(path), files[path]);
+        for (const bool braces : {false, true}) {
+            const std::string id = c["id"];
+            std::map<std::string, std::string> files;
+            for (const json & file : c["files"]) {
+                const std::string path =
+                    (home.path / file["path"].get<std::string>().substr(2)).make_preferred().u8string();
+                files[path] = braces && file["format"] == "yaml" ? yaml_braces : before.at(file["format"]);
+                spit(fs::u8path(path), files[path]);
+            }
+            json result;
+            int status = 0;
+            std::string err;
+            check(conn.connect(id, f, result, status, err), id + ": connects: " + err);
+            bool changed = true;
+            for (const auto & [path, text] : files)
+                changed = changed && slurp(fs::u8path(path)) != text;
+            check(changed, id + ": every file it names is changed");
+            check(conn.list(f, true)["clients"].size() > 0 && conn.refresh(f).empty(),
+                  id + ": up to date after Connect");
+            check(conn.disconnect(id, f, result, status, err), id + ": disconnects: " + err);
+            bool same = true;
+            for (const auto & [path, text] : files) {
+                const bool eq = slurp(fs::u8path(path)) == text;
+                if (!eq) std::printf("  %s:\n%s\n", path.c_str(), slurp(fs::u8path(path)).c_str());
+                same = same && eq;
+            }
+            check(same, id + ": Disconnect gives back every file byte for byte");
         }
-        json result;
-        int status = 0;
-        std::string err;
-        check(conn.connect(id, f, result, status, err), id + ": connects: " + err);
-        bool changed = true;
-        for (const auto & [path, text] : files)
-            changed = changed && slurp(fs::u8path(path)) != text;
-        check(changed, id + ": every file it names is changed");
-        check(conn.list(f, true)["clients"].size() > 0 && conn.refresh(f).empty(), id + ": up to date after Connect");
-        check(conn.disconnect(id, f, result, status, err), id + ": disconnects: " + err);
-        bool same = true;
-        for (const auto & [path, text] : files) {
-            const bool eq = slurp(fs::u8path(path)) == text;
-            if (!eq) std::printf("  %s:\n%s\n", path.c_str(), slurp(fs::u8path(path)).c_str());
-            same = same && eq;
-        }
-        check(same, id + ": Disconnect gives back every file byte for byte");
     }
     check(agents >= 8, "the catalog's agents were all tried");
 }

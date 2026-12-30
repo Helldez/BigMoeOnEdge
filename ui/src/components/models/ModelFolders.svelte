@@ -6,7 +6,7 @@
   In the desktop app a folder is picked with the system's dialog; in a browser it is typed.
 -->
 <script lang="ts">
-  import { api } from '../../lib/api';
+  import { api, errorText } from '../../lib/api';
   import { desktop, isDesktop } from '../../lib/desktop';
   import type { ModelsResponse } from '../../lib/types';
   import { t } from '../../lib/text';
@@ -29,7 +29,7 @@
       typing = false;
       typed = '';
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -136,7 +136,7 @@
     min-width: 0;
   }
   .hint {
-    font-size: 0.85rem;
+    font-size: var(--fs-md);
   }
   h4 {
     margin: 0.5rem 0 0;

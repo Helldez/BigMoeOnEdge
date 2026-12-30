@@ -137,9 +137,14 @@ struct AnswerReference {
 
 // A reference held on the cores: the same file loaded with no layer on any device (`load_model`,
 // which the check owns once it returns a model), and contexts made on it with the placement's cache
-// types and threads, so the two sides differ in where they compute and in nothing else.
-AnswerReference held_answer_reference(
-    std::function<llama_model *()> load_model, ggml_type type_k, ggml_type type_v, int n_threads, int n_threads_batch);
+// types and threads, so the two sides differ in where they compute and in nothing else. `on_context`
+// is handed each context made, for what the session puts on its own (a LoRA adapter).
+AnswerReference held_answer_reference(std::function<llama_model *()> load_model,
+                                      std::function<void(llama_context *)> on_context,
+                                      ggml_type type_k,
+                                      ggml_type type_v,
+                                      int n_threads,
+                                      int n_threads_batch);
 
 // Compare `placed` (a context over a model with layers on devices) with the reference. Leaves
 // `placed` with an empty memory and nothing of the reference alive. `test_differs`

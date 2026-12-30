@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -43,6 +44,7 @@ import io.bigmoeonedge.app.chat.Chat
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.engine.Engine
 import io.bigmoeonedge.app.engine.onMachine
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.ui.ChatNav
 import io.bigmoeonedge.app.ui.BmoeTheme
 import androidx.compose.foundation.layout.Column
@@ -100,8 +102,8 @@ private val MachineIcon: ImageVector = ImageVector.Builder("machine", 24.dp, 24.
 /** A screen and the bar item that shows it as current: Metrics has no item of its own, it sits under Settings. */
 private enum class Screen(val label: String, val icon: ImageVector?) {
     CHAT("Chat", Icons.Filled.Email),
-    /** The plan, shown as the machine it runs on (docs/screens.md, "Machine"). */
-    PLAN("Machine", MachineIcon),
+    /** The plan, shown as the machine it runs on (docs/screens.md, "Wizard (the plan)"). */
+    PLAN(Words.t("nav.plan"), MachineIcon),
     MODELS("Models", Icons.AutoMirrored.Filled.List),
     SETTINGS("Settings", Icons.Filled.Settings),
     METRICS("Metrics", null),
@@ -144,10 +146,25 @@ private fun Root() {
             screen = Screen.SETUP
         }
     }
+    // A measurement or a load that starts, from any screen or client, opens the Wizard, where its
+    // progress and the plan it runs on are shown (as on every UI). The first run keeps its own steps.
+    val starts by remember { Engine.state.map { it.starts }.distinctUntilChanged() }.collectAsStateWithLifecycle(0)
+    // Only a start seen after this screen was composed: one counted before (a rotation, a return to
+    // the app) has already been shown.
+    var startsSeen by rememberSaveable { mutableStateOf(Engine.state.value.starts) }
+    LaunchedEffect(starts) {
+        if (starts > startsSeen && screen != Screen.SETUP) screen = Screen.PLAN
+        startsSeen = starts
+    }
     // While the keyboard is up the window is resized above it, and the bars would ride on top of it,
     // taking the room the field being typed into needs (and covering a screen's own button). Nobody
     // switches screens mid-sentence: the bars step aside and come back when the keyboard goes.
     val typing = rememberImeVisible()
+    // Back returns to the conversation before it leaves the app: without this, the Back that closes the
+    // keyboard after a value is typed, made once too often, put the app away as if it had closed.
+    // The first run keeps the system's Back, and Metrics has its own.
+    BackHandler(enabled = screen != Screen.CHAT && screen != Screen.SETUP) { screen = Screen.CHAT }
+
     Scaffold(
         bottomBar = {
             // The status line sits on every screen, above the bar a thumb reaches: one place, one look.

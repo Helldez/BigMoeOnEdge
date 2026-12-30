@@ -5,8 +5,11 @@
 # Qualcomm account needed). This is the release recipe: .github/workflows/release-apk.yml runs it.
 # From the host:
 #
-#   docker run --rm -v <repo>:/workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.7 \
+#   docker run --rm -v <repo>:/workspace "$(python3 scripts/llama-targets.py snapdragon-image)" \
 #       bash /workspace/scripts/build-hexagon-android.sh
+#
+# The image is the one llama.cpp's own Android Snapdragon release builds in, read from the pinned
+# submodule, so a bump that needs a newer Hexagon SDK brings it along.
 #
 # From a git worktree whose third_party/llama.cpp is a Windows junction, the junction does not
 # resolve inside the container: mount the real submodule over it with a second
@@ -25,15 +28,16 @@
 #
 # Output in $OUT (default /workspace/build-hexagon): the CLI, the server, the ggml/llama shared
 # libs, the CPU modules, libggml-hexagon.so, one DSP-side skel libggml-htp-v<arch>.so per NPU
-# generation (the backend loads the one matching the phone), libggml-vulkan.so, libggml-opencl.so,
+# generation ggml-hexagon declares (the backend loads the one matching the phone; the files are
+# listed in $OUT/htp-skels.txt, which cmake/llama_targets.cmake writes), libggml-vulkan.so, libggml-opencl.so,
 # and this NDK's libc++_shared.so (the one the libs were built against).
 # scripts/stage-hexagon-jnilibs.ps1 puts them in the app.
 #
-#   HTP_ARCHS  skels to build (default: every generation the backend supports, v73..v81)
+#   HTP_ARCHS  only these skels, for a quicker local build (e.g. "v79"; default: every one
+#              ggml-hexagon declares, which is what a release ships). htp-skels.txt still lists all.
 #   GPU_DEPS   where android-gpu-deps.sh puts the Vulkan and OpenCL dependencies ($OUT/gpu-deps)
 set -euo pipefail
 
-HTP_ARCHS="${HTP_ARCHS:-v73 v75 v79 v81}"
 OUT="${OUT:-/workspace/build-hexagon}"
 GPU_DEPS="${GPU_DEPS:-$OUT/gpu-deps}"
 
@@ -53,11 +57,11 @@ cmake -S /workspace -B "$OUT" \
   -DPREBUILT_LIB_DIR=android_aarch64 \
   -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF
 
-# The DSP skels are ExternalProject targets, and the llama.cpp subdirectory is EXCLUDE_FROM_ALL here,
-# so they are only built when asked for by name.
-targets=(bmoe-cli bmoe-server)
-for v in $HTP_ARCHS; do targets+=("htp-$v"); done
-cmake --build "$OUT" --target "${targets[@]}" -j "$(nproc)"
+# The DSP skels are ExternalProjects and the llama.cpp subdirectory is EXCLUDE_FROM_ALL here:
+# bmoe-htp-skels builds every one ggml-hexagon declares (cmake/llama_targets.cmake).
+SKELS=(bmoe-htp-skels)
+if [ -n "${HTP_ARCHS:-}" ]; then SKELS=(); for v in $HTP_ARCHS; do SKELS+=("htp-$v"); done; fi
+cmake --build "$OUT" --target bmoe-cli bmoe-server "${SKELS[@]}" -j "$(nproc)"
 
 cp -f "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$OUT/"
 echo "built:"

@@ -5,13 +5,14 @@
   // computes, their wires joining into what they made together, the speed of the last answer. Only
   // what the plan reported: no part the plan did not see, no speed before one was measured. Narrow,
   // the same parts run down one wire. The whole strip leads to the Machine screen.
-  import { formatBytes } from '../../lib/format';
-  import { heldBytes } from '../../lib/machine';
+  import { formatBytes, formatRate } from '../../lib/format';
+  import { deviceBackend, heldBytes, machineParts } from '../../lib/machine';
   import { rateText, speedCheck } from '../../lib/plan';
-  import { fileUrl, href } from '../../lib/route';
+  import { href } from '../../lib/route';
   import type { DevicePicture, PlanAvailable } from '../../lib/types';
   import { t } from '../../lib/text';
   import Readout from '../Readout.svelte';
+  import PartPicture from './PartPicture.svelte';
 
   let { plan }: { plan: PlanAvailable } = $props();
 
@@ -31,9 +32,8 @@
   const GAP = 12;
 
   const host = $derived(plan.host!);
-  const gbs = $derived(host.storage_mibs > 0 ? (host.storage_mibs * 1048576) / 1e9 : 0);
   const held = $derived(heldBytes(plan));
-  const storage = $derived<Part>({ key: 'storage', role: 'storage', name: t('machine.storage'), fact: gbs > 0 ? t('strip.storage', { rate: gbs.toFixed(1) }) : '', picture: host.storage_picture });
+  const storage = $derived<Part>({ key: 'storage', role: 'storage', name: t('machine.storage'), fact: host.storage_mibs > 0 ? t('strip.storage', { rate: formatRate(host.storage_mibs) }) : '', picture: host.storage_picture });
   const memory = $derived<Part>({
     key: 'memory',
     role: 'memory',
@@ -42,9 +42,9 @@
     picture: host.memory_picture,
   });
   const devices = $derived<Part[]>(
-    (plan.devices ?? [])
-      .filter((d) => d.status === 'used')
-      .map((d) => ({ key: d.name, role: 'compute', name: shortDevice(d.description || d.name), fact: d.backend && d.backend !== d.description ? d.backend : '', picture: d.picture })),
+    machineParts(plan, 'used').flatMap((p) =>
+      p.device ? [{ key: p.key, role: 'compute' as const, name: shortDevice(p.device.description || p.device.name), fact: deviceBackend(p.device), picture: p.picture }] : [],
+    ),
   );
   // A device as the strip names it: the system's description without a trailing "8-Core
   // Processor" or "Processor", words that say nothing the picture and the role do not.
@@ -59,9 +59,7 @@
 
 {#snippet plate(p: Part)}
   <span class="part {p.role}">
-    <span class="pic"
-      >{#if p.picture?.credit}<img src={p.picture.src} alt="" loading="lazy" />{:else if p.picture}<span class="drawn" style:--pic="url('{fileUrl(p.picture.src)}')"></span>{/if}</span
-    >
+    <span class="pic" class:drawing={!p.picture?.credit}>{#if p.picture}<span class="art"><PartPicture picture={p.picture} alt="" decorative /></span>{/if}</span>
     <span class="words">
       <span class="name"><span class="role-key" aria-hidden="true"></span><span class="nm">{p.name}</span></span>
       {#if p.fact}<span class="fact figure">{p.fact}</span>{/if}
@@ -140,20 +138,14 @@
     border-radius: var(--radius-sm);
     overflow: hidden;
   }
-  /* A drawing in the ink of the scheme: the file gives the lines, the UI their colour. */
-  .drawn {
-    position: absolute;
-    inset: 8%;
-    background: var(--text);
-    -webkit-mask: var(--pic) center / contain no-repeat;
-    mask: var(--pic) center / contain no-repeat;
-  }
-  .pic img {
+  .art {
     position: absolute;
     inset: 6px;
-    width: calc(100% - 12px);
-    height: calc(100% - 12px);
-    object-fit: contain;
+  }
+  /* A drawing in the ink of the scheme: the file gives the lines, the UI their colour. */
+  .drawing .art {
+    inset: 8%;
+    color: var(--text);
   }
   .words {
     display: flex;
@@ -168,7 +160,7 @@
     display: flex;
     align-items: baseline;
     gap: var(--s1);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
     line-height: 1.25;
   }
@@ -181,7 +173,7 @@
     overflow: hidden;
   }
   .fact {
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     padding-left: calc(0.5rem + var(--s1));
     white-space: nowrap;
@@ -227,7 +219,7 @@
     margin-bottom: var(--words-h);
   }
   .said {
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     max-width: 8rem;
     margin-top: var(--s1);

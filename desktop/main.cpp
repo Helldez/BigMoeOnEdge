@@ -196,17 +196,24 @@ private:
             server_launch((exe / os::kServerExecutable).u8string(), os::resources_dir(), opt_.data_dir, prefs().port,
                           port_path_, server::platform::current_pid(), network ? key_path_ : "", opt_.server_args);
         int port = 0;
-        if (!sup_.start(launch, port_path_, port, err)) {
-            if (!quitting_)
-                show_error("The engine's server did not start",
-                           err +
-                               "\nIf its port is in use, choose another in Settings or close what uses it.\nIts log: " +
-                               log_path_);
+        bool stuck_after_bind = false;
+        const auto progress = [this](const std::string & module) {
+            w_.dispatch([this, module] { w_.set_html(page("Starting…", module.empty() ? "" : "Loading " + module)); });
+        };
+        if (!sup_.start(launch, port_path_, port, err, stuck_after_bind, progress)) {
+            if (!quitting_) {
+                // A start that took its port but never answered is not about the port: the advice
+                // to pick another one would point at the wrong thing.
+                const std::string advice =
+                    stuck_after_bind ? ""
+                                     : "If its port is in use, choose another in Settings or close what uses it.\n";
+                show_error("The engine's server did not start", err + "\n" + advice + "Its log: " + log_path_);
+            }
             return;
         }
         // The server moved past a port in use: said once, so a client set up for the old one is
         // pointed at the new one.
-        const int preferred = prefs().port ? prefs().port : server::kDefaultPort;
+        const int preferred = prefs().port ? prefs().port : server::k_default_port;
         std::string notice;
         if (port != preferred)
             notice = "Port " + std::to_string(preferred) + " is in use, so the server is on port " +
@@ -304,10 +311,11 @@ private:
 
     void bind_all() {
         bind("info", [this](const json &) { return info(); });
-        bind("pickFolder", [this](const json &) {
-            const std::string p = os::pick_folder(w_);
-            return p.empty() ? json() : json(p);
-        });
+        for (const auto & [name, what] : {std::pair{"pickFolder", os::Pick::Folder}, {"pickFile", os::Pick::ModelFile}})
+            bind(name, [this, what = what](const json &) {
+                const std::string p = os::pick_path(w_, what);
+                return p.empty() ? json() : json(p);
+            });
         bind("notify", [this](const json & a) {
             notify_now(arg_string(a, 0), a.size() > 1 && a[1].is_string() ? a[1].get<std::string>() : "");
             return json();

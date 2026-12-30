@@ -1,4 +1,5 @@
 #include "planner_adapter.h"
+#include "param_keys.h"
 
 #include "plan_view.h"
 
@@ -107,7 +108,10 @@ PlanOutcome make_plan(const RunConfig & cfg,
                       const RoutingTrace * routing,
                       const std::vector<MeasuredKnobs> * knobs,
                       bool measure_knobs,
-                      const std::atomic<bool> * stop) {
+                      const std::atomic<bool> * stop,
+                      const std::string & data_dir,
+                      StorageMemo * storage,
+                      bool measure_storage) {
     PlanOutcome o;
     if (cfg.model_path.empty()) {
         o.error = "choose a model first: a plan is for one model on this machine";
@@ -125,6 +129,10 @@ PlanOutcome make_plan(const RunConfig & cfg,
     AutoPlanOptions opt;
     opt.probe_io = true;
     opt.probe_mem = false;
+    if (storage && !measure_storage)
+        opt.known_storage = [storage](const std::string & file, StorageFacts & out) {
+            return storage->recall(file, out);
+        };
     opt.routing = routing;
     opt.knobs = knobs;
     // A person who cancels or unloads during the measuring: probe_and_plan reads it between stages
@@ -132,8 +140,10 @@ PlanOutcome make_plan(const RunConfig & cfg,
     opt.stop = stop;
     if (isolated_probes) {
         const std::string model = cfg.model_path;
-        opt.isolated_probe_args = [model](const std::string & dev) {
-            return std::vector<std::string>{"--probe-device", dev, "-m", model};
+        opt.isolated_probe_args = [model, data_dir](const std::string & dev) {
+            std::vector<std::string> args{"--probe-device", dev, "-m", model};
+            if (!data_dir.empty()) args.insert(args.end(), {"--data-dir", data_dir});
+            return args;
         };
     }
     if (on_step)
@@ -147,6 +157,10 @@ PlanOutcome make_plan(const RunConfig & cfg,
         o.error = "the measurement was stopped";
         o.body = json{{"available", true}, {"cancelled", true}, {"declined", true}, {"decline_reason", o.error}};
         return o;
+    }
+    if (storage) {
+        const std::string & expert_file = basis->facts.model.expert_file;
+        storage->keep(expert_file.empty() ? cfg.model_path : expert_file, basis->facts.hw.storage);
     }
     basis->cfg = cfg;
     basis->req = req;
@@ -189,12 +203,13 @@ static PlanOutcome outcome_of(const PlanBasis & b) {
         args.push_back(a);
     // Tensor-placement patterns are a list the parameter table has no type for: named, not dropped.
     // Only when the table cannot carry them: with a `tensor-overrides` row they are ordinary values.
-    if (!find_param("tensor-overrides"))
+    if (!find_param(param_key::tensor_overrides))
         for (const std::string & p : plan.config.buft_overrides)
             not_applicable.push_back("tensor override " + p);
     for (const Decision & d : plan.decisions)
         o.decisions.push_back(decision_json(d));
     name_lanes(o.decisions, hw, plan);
+    name_cache_cards(o.decisions, hw, plan);
 
     o.ok = true;
     o.held_bytes = plan.allocation.ledger.held;
@@ -207,6 +222,7 @@ static PlanOutcome outcome_of(const PlanBasis & b) {
                   {"decline_reason", plan.decline_reason},
                   {"decisions", o.decisions},
                   {"values", values},
+                  {"settled", settled_keys(values, o.decisions, b.req.pinned)},
                   {"args", args},
                   {"not_applicable", not_applicable},
                   {"explain", plan.explain()}};

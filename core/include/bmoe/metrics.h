@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -132,6 +133,14 @@ struct TokenMetrics {
     std::vector<TokenLogprob> top_logprobs;
 };
 
+// A template that cannot turn reasoning off. The budget is applied only when the
+// rendered turn supplies usable delimiters for the sampler.
+struct ThinkingFallback {
+    int budget_tokens;
+    std::string effort;
+    bool budget_applied;
+};
+
 struct RunSummary {
     // The loaded model's architecture, as gguf reports it. Carried here so a caller can tell what
     // the run was capable of and not only what it did: a MoE arch that ran without streaming is the
@@ -139,6 +148,9 @@ struct RunSummary {
     std::string arch;
     // The file's routed expert count, 0 for a dense model: with arch, what the run could have streamed.
     int n_expert = 0;
+    // The device expert cache the session holds, in MiB, as its context opened: less than
+    // MoeStreamConfig::device_cache_mb where the device had no room for it all. 0 without one.
+    int device_cache_mb = 0;
 
     int n_generated = 0;
     // The answer's budget this turn: the request's n_predict, or less when the context had less
@@ -156,6 +168,9 @@ struct RunSummary {
     int n_past = 0;
     double load_seconds = 0.0;
     double prefill_seconds = 0.0;
+    // Of prefill_seconds, what the draft context's walk of the prompt took (moving the weights home for it
+    // included): the prompt without a draft costs the rest. 0 without a draft.
+    double prefill_draft_seconds = 0.0;
 
     // Prefill-phase attribution (#173): the same wall-additive quantities the decode phase
     // reports, as deltas of the streamer's cumulative counters across THIS turn's prefill
@@ -217,6 +232,9 @@ struct RunSummary {
     double loop_overhead_s_per_token = 0.0;
     double cache_resident_mib = 0.0;
     double cache_budget_mib = 0.0; // the fixed cache budget the run used (explicit, or auto-sized at load)
+    // How the dense weights were held (RunInfo::dense_weights): a refused pin leaves them copied. Empty
+    // when streaming is off.
+    std::string dense_weights;
     long long cache_resizes =
         0; // runtime budget changes: an app's explicit set_cache_budget, or a pin refused part way
     // Cache churn (see IExpertSource::Stats): entries the budget forced out, and reads that went
@@ -340,6 +358,8 @@ struct RunSummary {
     long long route_ahead_gemv_jobs = 0;
     long long route_ahead_issue_ns = 0; // eval-thread cost of issuing the early reads
     long long route_ahead_wd_ns = 0;    // eval-thread cost of the sampled fresh-gate watchdog
+
+    std::optional<ThinkingFallback> thinking_fallback;
 };
 
 // What this run IS: the model and the configuration every row below it was produced under.

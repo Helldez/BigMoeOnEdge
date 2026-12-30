@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, isStopped, openEvents, streamChat } from './api';
+import { ApiError, api, isStopped, openEvents } from './api';
 import { auth } from './auth';
 import type { SseEvent } from './sse';
 
@@ -33,7 +33,6 @@ describe('api', () => {
     await api.load('m.gguf');
     await api.download('id');
     await api.updateConfig({ values: {} });
-    await streamChat({ messages: [{ role: 'user', content: 'hi' }] }, () => {});
     expect(calls.map((c) => `${c.init.method} ${c.path}`)).toEqual([
       'POST api/session/unload',
       'POST api/cancel',
@@ -42,7 +41,6 @@ describe('api', () => {
       'POST api/session/load',
       'POST api/models/download',
       'PUT api/config',
-      'POST v1/chat/completions',
     ]);
     for (const c of calls) expect(contentType(c.init), c.path).toBe('application/json');
     expect(calls[0].init.body).toBeUndefined();
@@ -71,10 +69,9 @@ describe('api', () => {
     try {
       await api.info();
       await api.cancel();
-      await streamChat({ messages: [{ role: 'user', content: 'hi' }] }, () => {});
       const ac = new AbortController();
       await openEvents(() => {}, () => {}, ac.signal);
-      expect(calls).toHaveLength(4);
+      expect(calls).toHaveLength(3);
       for (const c of calls) expect(new Headers(c.init.headers).get('Authorization'), c.path).toBe('Bearer s3cret');
       expect(contentType(calls[1].init)).toBe('application/json');
     } finally {

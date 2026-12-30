@@ -39,6 +39,7 @@ struct RemoteFile {
     std::string name;
     std::string url;
     uint64_t bytes = 0;
+    bool beside = false; // downloaded beside the model (its projector): counted on the disk, never read
 };
 
 // Headers already read, by the first file's URL (which names the repository, the commit and the file):

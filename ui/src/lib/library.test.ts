@@ -206,6 +206,9 @@ describe('deleting a model', () => {
   it('never offers a model in a folder the launch named', () => {
     expect(deleteTarget(local('c.gguf', { dir: LAUNCH }), { models_dir: DIR, folders })).toBeNull();
   });
+  it('never offers a model in the Hugging Face cache, even in a folder the person added', () => {
+    expect(deleteTarget(local('d.gguf', { dir: ADDED, repo: 'unsloth/d' }), { models_dir: DIR, folders })).toBeNull();
+  });
 });
 
 describe('folding a long list of models', () => {

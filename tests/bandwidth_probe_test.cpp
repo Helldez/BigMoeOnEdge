@@ -42,6 +42,22 @@ int main() {
         bmoe::probe_bandwidth(hw, model); // aborted here before the fix
         CHECK(hw.host_bandwidth_gibs > 0.0, ggml_type_name(type));
     }
+
+    // The expert matmul is asked twice, on a plain weight and on a view of a larger one, as a device
+    // expert cache binds its slots. The host runs both, whatever the format.
+    for (int t = 0; t < GGML_TYPE_COUNT; ++t) {
+        const ggml_type type = (ggml_type) t;
+        if (!ggml_is_quantized(type) || ggml_needs_scale(type)) continue;
+        bmoe::HardwareProfile hw = base;
+        bmoe::ModelProfile model;
+        model.n_expert = 8;
+        model.n_expert_used = 2;
+        model.expert_type_id = t;
+        model.expert_type_ids = {t};
+        bmoe::probe_device_support(hw, model);
+        CHECK(hw.devices.front().runs_expert_view != bmoe::Tri::Unknown, ggml_type_name(type));
+        CHECK(hw.devices.front().runs_expert_view == hw.devices.front().runs_expert_op, ggml_type_name(type));
+    }
     CHECK(n > 0, "ggml names at least one format that needs importance weights");
 
     // Every format whose scale lives outside its blocks (FP8, NVFP4: ggml_needs_scale). ggml aborts

@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import Dialog from '../Dialog.svelte';
-  import { api } from '../../lib/api';
+  import { api, errorText } from '../../lib/api';
   import { desktop, isDesktop } from '../../lib/desktop';
   import { isCompanion } from '../../lib/roles';
   import type { ModelsResponse } from '../../lib/types';
@@ -44,7 +44,7 @@
       found = { dir, n: next.local.filter((m) => m.dir === dir && !isCompanion(m.role)).length };
       typed = '';
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -68,6 +68,13 @@
       {found.n ? tp('addFolder.found', found.n, { dir: found.dir }) : t('addFolder.none', { dir: found.dir })}
     </p>
   {/if}
+  {#if data.folders?.hf_cache}
+    {@const cache = data.folders.hf_cache}
+    <div class="cache">
+      <p>{t('addFolder.hfCache')} <code>{cache}</code></p>
+      <button type="button" disabled={busy} onclick={() => add(cache)}>{t('addFolder.hfCache.add')}</button>
+    </div>
+  {/if}
   {#if isDesktop()}
     <button type="button" class="primary" disabled={busy} onclick={pick}>{found ? t('addFolder.another') : t('addFolder.choose')}</button>
   {:else}
@@ -89,6 +96,13 @@
   }
   .banner {
     margin: 0 0 var(--s3);
+  }
+  .cache {
+    margin: 0 0 var(--s4);
+  }
+  .cache p {
+    margin: 0 0 var(--s2);
+    overflow-wrap: anywhere;
   }
   .row {
     display: flex;

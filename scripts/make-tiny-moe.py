@@ -414,7 +414,22 @@ LOOP_CONV      = 2             # short-convolution taps
 LOOP_PAD       = 5             # the embedding is padded past the vocabulary
 
 
-def build_inkling2_loop(out):
+def nvfp4_experts(w, name, n_expert, n_out, n_in, seed):
+    """Routed experts in NVFP4, whose blocks hold values without their magnitude: that is in a `.scale`
+    tensor beside the weight, one value per expert here and each different, so a pass that loses its
+    scale, or reads another expert's, changes the answer. The blocks are drawn, not quantised: 64 values
+    are 4 sub-block scales (UE4M3, 0x38 is 1.0) and 32 bytes of 4-bit floats."""
+    g = np.random.default_rng(seed)
+    blocks = g.integers(0, 256, (n_expert, n_out, n_in // 64, 36), dtype=np.uint8)
+    blocks[..., :4] = 0x38
+    w.add_tensor(name + ".weight", blocks.reshape(n_expert, n_out, -1), raw_dtype=gguf.GGMLQuantizationType.NVFP4)
+    w.add_tensor(name + ".scale", np.linspace(0.005, 0.011, n_expert, dtype=np.float32))
+
+
+def build_inkling2_loop(out, nvfp4=False):
+    # An NVFP4 value is a seventh of an F32 one: experts that much wider keep the fixture's bytes, so the
+    # cache budgets of the gates still force evictions.
+    n_ff_exp = 7 * N_FF_EXP if nvfp4 else N_FF_EXP
     tokens, scores, toktypes = build_vocab()
     n_vocab = len(tokens)
     n_vocab_padded = n_vocab + LOOP_PAD
@@ -427,7 +442,7 @@ def build_inkling2_loop(out):
     w.add_context_length(N_CTX)
     w.add_embedding_length(N_EMBD)
     w.add_block_count(LOOP_LAYERS)
-    w.add_feed_forward_length(N_FF_EXP)
+    w.add_feed_forward_length(n_ff_exp)
     w.add_head_count([N_HEAD] * LOOP_LAYERS)
     w.add_head_count_kv([N_HEAD_KV] * LOOP_LAYERS)
     w.add_key_length(N_EMBD_HEAD)
@@ -435,7 +450,7 @@ def build_inkling2_loop(out):
     w.add_layer_norm_rms_eps(RMS_EPS)
     w.add_expert_count(N_EXPERT)
     w.add_expert_used_count(N_EXPERT_USED)
-    w.add_expert_feed_forward_length(N_FF_EXP)
+    w.add_expert_feed_forward_length(n_ff_exp)
     w.add_sliding_window(LOOP_SWA)
     w.add_array(f"{arch}.attention.sliding_window_pattern", swa)
     w.add_uint32(f"{arch}.vocab_size", n_vocab_padded)
@@ -498,8 +513,12 @@ def build_inkling2_loop(out):
         w.add_tensor(p + "ffn_norm.weight",      1.0 + rnd(N_EMBD, seed=s + 23))
         w.add_tensor(p + "ffn_gate_inp.weight",  rnd(N_EXPERT, N_EMBD, seed=s + 24))
         # experts: dim-2 (numpy axis 0) indexes the expert; gate and up fused along the output
-        w.add_tensor(p + "ffn_gate_up_exps.weight", rnd(N_EXPERT, 2 * N_FF_EXP, N_EMBD, seed=s + 25))
-        w.add_tensor(p + "ffn_down_exps.weight",    rnd(N_EXPERT, N_EMBD, N_FF_EXP, seed=s + 26))
+        if nvfp4:
+            nvfp4_experts(w, p + "ffn_gate_up_exps", N_EXPERT, 2 * n_ff_exp, N_EMBD, seed=s + 25)
+            nvfp4_experts(w, p + "ffn_down_exps",    N_EXPERT, N_EMBD, n_ff_exp, seed=s + 26)
+        else:
+            w.add_tensor(p + "ffn_gate_up_exps.weight", rnd(N_EXPERT, 2 * N_FF_EXP, N_EMBD, seed=s + 25))
+            w.add_tensor(p + "ffn_down_exps.weight",    rnd(N_EXPERT, N_EMBD, N_FF_EXP, seed=s + 26))
         if LOOP_START <= i < LOOP_END:
             w.add_tensor(p + "loop_msg_query.weight", rnd(4, N_EMBD, seed=s + 30))
             for c, name in enumerate(("q", "k", "v", "ffn")):
@@ -754,16 +773,20 @@ def main():
     ap.add_argument("--out", default="tiny-moe.gguf")
     ap.add_argument("--split-max-tensors", type=int, default=0,
                     help="emit a sharded gguf (N tensors per shard, metadata-only first shard)")
+    ap.add_argument("--nvfp4-experts", action="store_true",
+                    help="experts in NVFP4, their scales in tensors of their own (inkling2_loop only)")
     args = ap.parse_args()
 
     if args.arch != "qwen3moe" and args.split_max_tensors:
         raise SystemExit("--split-max-tensors is exercised via the qwen3moe fixture only")
+    if args.arch != "inkling2_loop" and args.nvfp4_experts:
+        raise SystemExit("--nvfp4-experts is exercised via the inkling2_loop fixture only")
     if args.arch == "gemma4":
         build_gemma4(args.out)
     elif args.arch == "nemotron_h_moe":
         build_nemotron_h_moe(args.out)
     elif args.arch == "inkling2_loop":
-        build_inkling2_loop(args.out)
+        build_inkling2_loop(args.out, args.nvfp4_experts)
     elif args.arch == "dflash":
         build_dflash(args.out)
     elif args.arch == "hy_v4_flash":

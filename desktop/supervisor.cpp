@@ -1,5 +1,6 @@
 #include "supervisor.h"
 
+#include "backend_start.h"
 #include "listen_port.h"
 
 #define SUBPROCESS_HAVE_CWD 0
@@ -38,12 +39,12 @@ std::string log_tail(const std::string & path) {
     return out;
 }
 
-bool serving(int port) {
+ServerReadiness readiness(int port) {
     httplib::Client c("127.0.0.1", port);
     c.set_connection_timeout(kProbeTimeoutS, 0);
     c.set_read_timeout(kProbeTimeoutS, 0);
     const auto res = c.Get(kServerReadyPath);
-    return server_is_serving(res ? res->status : 0);
+    return res ? server_readiness(res->status, res->body) : ServerReadiness{};
 }
 
 } // namespace
@@ -62,11 +63,14 @@ ServerSupervisor::~ServerSupervisor() {
 bool ServerSupervisor::start(const ServerLaunch & launch,
                              const std::string & port_file,
                              int & port,
-                             std::string & err) {
+                             std::string & err,
+                             bool & stuck_after_bind,
+                             const std::function<void(const std::string &)> & progress) {
     stop();
     std::unique_lock<std::mutex> lk(m_);
     std::error_code ec;
     port = 0;
+    stuck_after_bind = false;
     // A port file left by an earlier run would send the window to whatever holds that port now.
     fs::remove(fs::u8path(port_file), ec);
     fs::create_directories(fs::u8path(log_path_).parent_path(), ec);
@@ -113,7 +117,9 @@ bool ServerSupervisor::start(const ServerLaunch & launch,
 
     // Waited for without the lock, so a quit meanwhile stops it at once.
     lk.unlock();
-    const auto deadline = std::chrono::steady_clock::now() + kServerStartTimeout;
+    auto budget = kServerStartTimeout;
+    auto deadline = std::chrono::steady_clock::now() + budget;
+    int step = 0;
     while (std::chrono::steady_clock::now() < deadline) {
         if (stopping_) {
             err = "stopped while starting";
@@ -125,12 +131,34 @@ bool ServerSupervisor::start(const ServerLaunch & launch,
             return false;
         }
         if (port == 0) port = server::read_port_file(port_file);
-        if (port > 0 && serving(port)) return true;
+        if (port > 0) {
+            const auto reply = readiness(port);
+            if (reply.serving) return true;
+            // Repeated replies from a wedged driver cannot renew the deadline.
+            if (reply.step > step) {
+                step = reply.step;
+                const auto allowance =
+                    reply.probing ? std::chrono::seconds(frontend::kBackendProbeSeconds) : std::chrono::seconds::zero();
+                budget = kServerStartTimeout + allowance;
+                deadline = std::chrono::steady_clock::now() + budget;
+                progress(reply.module);
+            }
+        }
         std::this_thread::sleep_for(kPollInterval);
     }
-    err = (port > 0 ? "bmoe-server did not answer on port " + std::to_string(port)
-                    : std::string("bmoe-server did not say which port it took")) +
-          " in " + std::to_string(kServerStartTimeout.count()) + " s";
+    if (port > 0) {
+        // The port file is written once the socket is bound, before any backend loads, so a port
+        // known while the process lives is a start stopped partway through — a compute backend
+        // module whose load did not return stops one here. The log's end says how far it got, and
+        // an empty log is itself the clue: a start stopped before its first line. The port is not
+        // the thing to point at.
+        stuck_after_bind = true;
+        err = "bmoe-server took its port but made no progress for " + std::to_string(budget.count()) +
+              " s. The most likely cause is a compute backend module that did not finish loading.\n" +
+              log_tail(log_path_);
+    } else {
+        err = "bmoe-server did not say which port it took in " + std::to_string(kServerStartTimeout.count()) + " s";
+    }
     return false;
 }
 

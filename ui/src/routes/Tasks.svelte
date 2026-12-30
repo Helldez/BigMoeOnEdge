@@ -6,7 +6,7 @@
   import Dialog from '../components/Dialog.svelte';
   import Icon from '../components/Icon.svelte';
   import Segmented from '../components/settings/Segmented.svelte';
-  import { ApiError } from '../lib/api';
+  import { ApiError, errorText } from '../lib/api';
   import { MODES, type Mode, type ScheduleKind, type Task, type TaskDraft, isTask } from '../lib/agent';
   import { agentApi } from '../lib/agentApi';
   import { describeSchedule, scheduleProblem, WEEK_ORDER, weekdayNames } from '../lib/schedule';
@@ -14,13 +14,16 @@
   import { agent } from '../stores/agent.svelte';
   import { LOCALE, t } from '../lib/text';
   import { server } from '../stores/server.svelte';
+  import { conversationHref } from '../lib/route';
+  import { clock } from '../stores/clock.svelte';
 
   let tasks = $state<Task[] | null>(null);
   let error = $state('');
   let actionError = $state('');
   let running = $state<Record<string, boolean>>({});
   let confirm = $state('');
-  let now = $state(Date.now());
+  // Every half minute is enough for "in 5 min" and "2 h ago".
+  let now = $derived(Math.floor(clock.now / 30_000) * 30_000);
 
   // The editor's fields.
   let open = $state(false);
@@ -55,29 +58,17 @@
       tasks = await agentApi.tasks();
       error = '';
     } catch (e) {
-      error = e instanceof ApiError && e.status === 404 ? t('tasks.unavailable') : e instanceof Error ? e.message : String(e);
+      error = e instanceof ApiError && e.status === 404 ? t('tasks.unavailable') : errorText(e);
     }
   }
 
   onMount(() => {
     load();
-    const id = setInterval(() => (now = Date.now()), 30_000);
-    const off = server.subscribe((ev) => {
-      if (ev.event !== 'task') return;
-      try {
-        const task: unknown = JSON.parse(ev.data);
-        if (isTask(task) && tasks) {
-          const i = tasks.findIndex((x) => x.id === task.id);
-          tasks = i < 0 ? [...tasks, task] : tasks.map((x) => (x.id === task.id ? task : x));
-        }
-      } catch {
-        // not a task
-      }
+    return server.on('task', isTask, (task) => {
+      if (!tasks) return;
+      const i = tasks.findIndex((x) => x.id === task.id);
+      tasks = i < 0 ? [...tasks, task] : tasks.map((x) => (x.id === task.id ? task : x));
     });
-    return () => {
-      clearInterval(id);
-      off();
-    };
   });
 
   function start(task: Task | null) {
@@ -124,7 +115,7 @@
       open = false;
       await load();
     } catch (err) {
-      formError = err instanceof Error ? err.message : String(err);
+      formError = errorText(err);
     } finally {
       saving = false;
     }
@@ -137,7 +128,7 @@
       await agentApi.runTask(task.id);
       await load();
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
     } finally {
       running = { ...running, [task.id]: false };
     }
@@ -149,7 +140,7 @@
     try {
       await agentApi.updateTask(task.id, { ...draft, enabled: on });
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
       await load();
     }
   }
@@ -164,7 +155,7 @@
       await agentApi.deleteTask(task.id);
       await load();
     } catch (e) {
-      actionError = e instanceof Error ? e.message : String(e);
+      actionError = errorText(e);
     }
   }
 
@@ -214,7 +205,7 @@
               {#if task.enabled && task.next_run}<span>{t('tasks.next', { when: relativeTime(task.next_run, now, LOCALE) })}</span>{:else if !task.enabled}<span>{t('tasks.paused')}</span>{/if}
               {#if task.last_run?.at}
                 <span>{t('tasks.last', { when: relativeTime(task.last_run.at, now, LOCALE) })}{task.last_run.outcome && task.last_run.outcome !== 'needs_approval' ? `, ${outcomeText(task.last_run.outcome)}` : ''}</span>
-                {#if task.last_run.conversation}<a href="#/chat/{encodeURIComponent(task.last_run.conversation)}">{t('tasks.openRun')}</a>{/if}
+                {#if task.last_run.conversation}<a href={conversationHref(task.last_run.conversation)}>{t('tasks.openRun')}</a>{/if}
               {/if}
             </p>
             {#if task.last_run?.outcome === 'needs_approval'}

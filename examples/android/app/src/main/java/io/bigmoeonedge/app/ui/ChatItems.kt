@@ -29,7 +29,7 @@ import io.bigmoeonedge.app.chat.Chat
 import io.bigmoeonedge.app.chat.ChatItem
 import io.bigmoeonedge.app.chat.TurnFigures
 import io.bigmoeonedge.app.chat.TurnSummary
-import io.bigmoeonedge.app.chat.Words
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.engine.Engine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -178,12 +178,12 @@ private fun TurnFiguresView(figures: TurnSummary, expectedTokS: Double?, nav: Ch
     Column(Modifier.animateContentSize()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.clip(Corner).clickable(onClickLabel = Words.FIGURES_OPEN) { open = !open }
+            modifier = Modifier.clip(Corner).clickable(onClickLabel = Words.t("figure.open")) { open = !open }
                 .heightIn(min = 32.dp).padding(horizontal = 8.dp),
         ) {
             Text(TurnFigures.line(figures.summary), style = FigureStyle, color = tokens.muted)
             Icon(
-                if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = Words.FIGURES_OPEN,
+                if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = Words.t("figure.open"),
                 tint = tokens.muted, modifier = Modifier.padding(start = 4.dp).size(18.dp),
             )
         }
@@ -210,8 +210,8 @@ private fun TurnFiguresView(figures: TurnSummary, expectedTokS: Double?, nav: Ch
             }
             if (nav != null) {
                 Row {
-                    TextButton(onClick = nav.openPlan, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(Words.TO_PLAN) }
-                    TextButton(onClick = nav.openMetrics, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(Words.TO_METRICS) }
+                    TextButton(onClick = nav.openPlan, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(Words.t("figure.toPlan")) }
+                    TextButton(onClick = nav.openMetrics, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(Words.t("figure.toMetrics")) }
                 }
             }
         }

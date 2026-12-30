@@ -21,7 +21,7 @@
   .diff {
     margin: 0;
     padding: var(--s2) 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     line-height: 1.5;
     max-height: 24rem;
     overflow: auto;

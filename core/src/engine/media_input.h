@@ -45,6 +45,11 @@ public:
 
     bool vision() const;
 
+    // Whether the projector at `mmproj` has an encoder for an input this engine reads (images), by the
+    // library's own reading of its header (no tensor loaded). A projector with none, an audio-only one,
+    // would only cost its memory.
+    static bool reads_inputs_of(const std::string & mmproj);
+
     // A serialized turn borrows its caller's flag; clear it before that caller can return.
     void set_stop(const std::atomic<bool> * stop) { watch_.stop = stop; }
 

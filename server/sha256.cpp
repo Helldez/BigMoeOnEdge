@@ -25,9 +25,9 @@ inline uint32_t rotr(uint32_t x, int n) {
 }
 
 // Bytes read per call: large enough that a multi-gigabyte file is a few thousand reads.
-constexpr size_t kReadChunk = 4u << 20;
+constexpr size_t k_read_chunk = 4u << 20;
 // How often a long hash reports, in bytes.
-constexpr uint64_t kProgressEvery = 256ull << 20;
+constexpr uint64_t k_progress_every = 256ull << 20;
 
 } // namespace
 
@@ -118,14 +118,14 @@ bool sha256_file(const std::string & path,
         return false;
     }
     Sha256 h;
-    std::vector<uint8_t> buf(kReadChunk);
-    uint64_t done = 0, next_report = kProgressEvery;
+    std::vector<uint8_t> buf(k_read_chunk);
+    uint64_t done = 0, next_report = k_progress_every;
     size_t n;
     while ((n = std::fread(buf.data(), 1, buf.size(), f)) > 0) {
         h.update(buf.data(), n);
         done += n;
         if (progress && done >= next_report) {
-            next_report += kProgressEvery;
+            next_report += k_progress_every;
             if (!progress(done)) {
                 std::fclose(f);
                 error = "stopped";

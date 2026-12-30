@@ -121,8 +121,8 @@ class AdvisorTest {
     @Test
     fun saysTheRowAndThePanelInTheServersFigures() {
         val r = row("r", "ok", 12.34, 1_000_000_000, bytes = 600_000_000).copy(quant = "Q4_K_M")
-        assertEquals("Q4_K_M · 4.8 bits · 0.6 GB", advisorSubline(r))
-        assertEquals("0.6 GB", advisorSubline(r.copy(quant = "", params = 0)))
+        assertEquals("Q4_K_M · 4.8 bits · 572 MiB", advisorSubline(r))
+        assertEquals("572 MiB", advisorSubline(r.copy(quant = "", params = 0)))
         assertEquals("12.3 tok/s", tokSText(12.34))
         val c = ModelCheck(true, "", "ok", "", "", "", "", fit = "fits", bytes = 10, budget = 4)
         assertEquals("Part from storage", fitWord(c))

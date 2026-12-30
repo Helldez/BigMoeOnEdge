@@ -18,6 +18,9 @@
 // llama.cpp's public API only: llama_log_get / llama_log_set (which sets ggml's logger too).
 #include "ggml.h"
 
+#include <string>
+#include <vector>
+
 namespace bmoe::detail {
 
 // The line-by-line decision, apart from the process-wide state so it can be tested. One per
@@ -47,5 +50,31 @@ void set_llama_log_debug(bool on);
 // only their own window.
 void llama_log_cancel_begin();
 void llama_log_cancel_end();
+
+// The ERROR lines llama.cpp logs on the calling thread while one is alive, whether or not they reach
+// stderr: what a call that failed said about why. A model that does not load comes back as a null
+// pointer, and the reason ("error loading model: ...") is only in the log, which a person reading the
+// failure on a phone or in a UI never sees. Nested ones on a thread: the innermost hears the lines
+// until it ends, then the one around it again. It needs the bridge installed.
+class LlamaErrorCapture {
+public:
+    LlamaErrorCapture();
+    ~LlamaErrorCapture();
+    LlamaErrorCapture(const LlamaErrorCapture &) = delete;
+    LlamaErrorCapture & operator=(const LlamaErrorCapture &) = delete;
+
+    // The first line captured, which is where llama.cpp names the cause before its summary lines,
+    // without the function name it starts with or its line end, as valid UTF-8 (a byte of the file
+    // llama.cpp quotes that is not becomes U+FFFD). Empty when nothing was logged.
+    std::string first() const;
+
+    // Called by the bridge: one piece of a line (a CONT piece continues the line before it).
+    void add(ggml_log_level level, const char * text);
+
+private:
+    LlamaErrorCapture * outer_;
+    std::vector<std::string> lines_;
+    bool in_error_ = false;
+};
 
 } // namespace bmoe::detail

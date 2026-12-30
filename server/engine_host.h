@@ -14,6 +14,7 @@
 #include "event_bus.h"
 #include "json_util.h"
 #include "llama_compat.h"
+#include "log_ring.h"
 
 #include "bmoe/config.h"
 #include "bmoe/log.h"
@@ -57,6 +58,7 @@ struct ChatOutcome {
     std::string code;  // for a client: run_error_name() of the engine's kind, or an error_code
     RunResult result;
     int n_predict = 0; // the budget the turn ran with, for the protocol's stop-or-length answer
+    int n_ctx = 0;     // the actual serving session's capacity, for the built-in chat's saved window
 };
 
 struct DecideOutcome {
@@ -109,6 +111,33 @@ public:
     // Set before any load.
     void set_ready_sink(std::function<void()> sink) { ready_sink_ = std::move(sink); }
 
+    // How an admitted load ended: with the model open, with an error, or stopped (an unload, a cancel,
+    // a newer load).
+    struct LoadEnd {
+        enum class Outcome { ready, failed, stopped };
+        Outcome outcome = Outcome::ready;
+        std::string model_path;
+        std::string error;
+    };
+    // A load's start and its end, each told once per admitted load (a measurement and the load it is
+    // followed by are one): what the record of the last load is kept from (load_notice.h). `began`
+    // when a measurement or a load is admitted, `ended` when it ends in any way the host sees. Both run
+    // on the thread that saw it, before the state that follows is set, so a client never reads a new
+    // state beside the last load's old notice. They may run with the host's load locks held (`began`
+    // inside the admission, `ended` inside the loader's outcome): a sink may call set_last_load and
+    // nothing that loads, unloads or cancels. Set before any load.
+    void set_load_watch(std::function<void(const std::string & model_path)> began,
+                        std::function<void(const LoadEnd &)> ended) {
+        began_sink_ = std::move(began);
+        ended_sink_ = std::move(ended);
+    }
+    // What /api/info says came of the last load that did not open the model (load_notice.h), null for
+    // none. Published when it changes.
+    void set_last_load(json notice);
+    // A person read what the last load came to: a host left in error by it goes back to empty, so no
+    // client says the same failure again in other words. A host in any other state is left as it is.
+    void forget_failure();
+
     // A load in auto mode measures the machine before it loads, for tens of seconds on a phone,
     // with nothing loaded meanwhile: `state` reads "planning" between these two calls, so a UI can
     // say what is happening the moment a person asks for a load.
@@ -116,7 +145,9 @@ public:
     // job and stays alive through the loader; a later job cannot clear an earlier job's cancel.
     // Callers serialize measurement admission, then retain this handle until end_planning().
     using LoadJob = std::shared_ptr<std::atomic<bool>>;
-    LoadJob begin_planning(); // null if a load or another measurement is still running
+    // `load_of`: the model the load that follows opens, which the load watch is told of; empty for a
+    // measurement alone (a Plan page's), which is no load. Null if a load or another measurement runs.
+    LoadJob begin_planning(const std::string & load_of = "");
     void end_planning(const LoadJob & job);
     // Accept a result only while this job is current and not cancelled. `accept` may update
     // settings/records, but must not start/end a host lifecycle operation. It runs under job_m_,
@@ -149,6 +180,8 @@ public:
     void cancel();
 
     json info() const;
+    // The engine's last `n` log lines, as its stderr has them, oldest first (GET /api/log).
+    std::vector<std::string> recent_log(size_t n) const { return log_.tail(n); }
     bool ready() const;
     bool loaded_or_loading() const;
     // A load under way: the engine's thread is taken until it ends.
@@ -156,6 +189,8 @@ public:
     // A model is or will soon be there: loaded, loading, or a load in auto mode measuring first. What
     // a request waits for rather than being refused.
     bool model_coming() const;
+    // A load or a measurement is under way: another would be refused.
+    bool busy() const;
     // Why the last load failed, for a person; empty unless the host is in its error state.
     std::string load_error() const;
     bool generating() const { return generating_; }
@@ -198,6 +233,8 @@ public:
     bool with_session(const std::function<void(const HostedSession &)> & f) const;
     // What /metrics reports (llama_compat.h), its rate window emptied by the read, as a scrape does.
     std::string scrape_metrics();
+    // Where the running chat turn stands, or how the last one ended (/slots). Read beside the turn.
+    SlotProgress slot_progress() const;
     // Turns waiting their place behind the running one.
     size_t waiting() const { return turns_.waiting(); }
 
@@ -240,6 +277,16 @@ private:
     // or a request's generation, and is borrowed by SessionConfig/AutoPlanOptions only while opening.
     std::mutex job_m_;
     LoadJob job_;
+    // The admitted load whose end the watch has not been told yet, and its model; under job_m_.
+    LoadJob watched_;
+    std::string watched_model_;
+    std::function<void(const std::string &)> began_sink_;
+    std::function<void(const LoadEnd &)> ended_sink_;
+    // Whether `job` is the watched load, and if so the end it is told with; the watch is then done
+    // with it. The caller holds job_m_ and tells the sink without m_ (the loader with job_m_ still held,
+    // so the state it sets next comes after the notice).
+    bool take_watch_locked(const LoadJob & job, LoadEnd::Outcome outcome, const std::string & error, LoadEnd & out);
+    void tell_ended(const LoadEnd & e) const;
 
     std::function<void(const std::string &, const MeasuredKnobs &)> knobs_sink_;
     int knobs_kept_ = 0; // verdicts in the record last handed on; under gen_m_
@@ -251,6 +298,7 @@ private:
     // Declared before the loader and the sessions, so it outlives everything that hands it work.
     EngineThread engine_;
     EventBus & bus_;
+    LogRing log_;
     const SessionOpener open_;
     std::function<json()> host_info_;
     std::function<double()> cpu_temp_;
@@ -275,8 +323,14 @@ private:
     RunConfig requested_;
     json model_ = nullptr;
     json last_turn_ = nullptr;
-    ServeTotals totals_; // every answered turn since the server started, for /metrics
+    json last_load_ = nullptr; // set_last_load
+    ServeTotals totals_;       // every answered turn since the server started, for /metrics
     std::thread loader_;
+
+    // Written on the engine's thread at every prompt chunk and answer token, read by /slots: a lock
+    // of its own, so neither waits on m_ (held across with_session's callback).
+    mutable std::mutex slot_m_;
+    SlotProgress slot_;
 
     std::mutex gen_m_; // held for a whole generation, and by a load while it swaps the session
     std::atomic<bool> generating_{false};

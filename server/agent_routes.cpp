@@ -4,6 +4,7 @@
 #include "agent_skills.h"
 #include "agent_tools.h"
 #include "connect.h"
+#include "http_reply.h"
 #include "platform.h"
 
 #include <cpp-httplib/httplib.h>
@@ -21,35 +22,9 @@ using namespace agent;
 
 namespace {
 
-void send_json(httplib::Response & res, const json & j, int status = 200) {
-    res.status = status;
-    res.set_content(j.dump(-1, ' ', false, json::error_handler_t::replace), "application/json");
-}
-
-void send_error(httplib::Response & res, int status, const std::string & msg, const std::string & code) {
-    send_json(res, json{{"error", msg}, {"code", code}}, status);
-}
-
+// A refusal of the agent's policy: its code is always sent, as every agent route sends one.
 void send_refusal(httplib::Response & res, const Refusal & r) {
-    send_error(res, r.status, r.error, r.code);
-}
-
-bool body_of(const httplib::Request & req, httplib::Response & res, json & out) {
-    if (req.body.empty()) {
-        out = json::object();
-        return true;
-    }
-    try {
-        out = json::parse(req.body);
-    } catch (const std::exception & e) {
-        send_error(res, 400, std::string("invalid JSON body: ") + e.what(), "invalid_request");
-        return false;
-    }
-    if (!out.is_object()) {
-        send_error(res, 400, "the request body must be a JSON object", "invalid_request");
-        return false;
-    }
-    return true;
+    send_json(res, json{{"error", r.error}, {"code", r.code}}, r.status);
 }
 
 bool local(const httplib::Request & req) {
@@ -233,31 +208,11 @@ bool read_task(const json & body, const AgentStore & store, const Agent & agent,
     return true;
 }
 
-} // namespace
-
-void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
+// What the agent offers, its conversations and their runs.
+void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     // The MCP servers reach this computer's programs: listed to a local client only.
     svr.Get("/api/agent", [&d](const httplib::Request & req, httplib::Response & res) {
         send_json(res, d.agent->capabilities(local(req)));
-    });
-
-    // ---- workspaces ----
-    svr.Get("/api/workspaces",
-            [&d](const httplib::Request &, httplib::Response & res) { send_json(res, d.store->workspaces()); });
-    svr.Post("/api/workspaces", [&d](const httplib::Request & req, httplib::Response & res) {
-        if (refuse_chat_only(d, res)) return;
-        json body;
-        if (!body_of(req, res, body)) return;
-        json w;
-        std::string err;
-        if (!d.store->add_workspace(body.value("path", ""), body.value("name", ""), w, err))
-            return send_error(res, 400, err, "not_a_folder");
-        send_json(res, w);
-    });
-    svr.Delete(R"(/api/workspaces/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
-        if (!d.store->remove_workspace(req.matches[1].str()))
-            return send_error(res, 404, "no such workspace", "not_found");
-        send_json(res, json{{"ok", true}});
     });
 
     // ---- conversations ----
@@ -273,7 +228,7 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     });
     svr.Post("/api/conversations", [&d](const httplib::Request & req, httplib::Response & res) {
         json body;
-        if (!body_of(req, res, body)) return;
+        if (!parse_body(req, res, body)) return;
         json fields = json::object();
         std::string err;
         if (!read_conversation_fields(body, *d.store, *d.agent, fields, err))
@@ -336,7 +291,7 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     svr.Patch(R"(/api/conversations/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
         const std::string id = req.matches[1].str();
         json body;
-        if (!body_of(req, res, body)) return;
+        if (!parse_body(req, res, body)) return;
         json fields = json::object();
         std::string err;
         if (!read_conversation_fields(body, *d.store, *d.agent, fields, err))
@@ -396,7 +351,7 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     const auto message = [&d](const httplib::Request & req, httplib::Response & res, bool edit) {
         const std::string id = req.matches[1].str();
         json body;
-        if (!body_of(req, res, body)) return;
+        if (!parse_body(req, res, body)) return;
         json conv;
         if (!d.store->conversation(id, conv)) return send_error(res, 404, "no such conversation", "not_found");
         if (hidden_from(req, conv)) return refuse_remote(res);
@@ -431,7 +386,7 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
              [message](const httplib::Request & req, httplib::Response & res) { message(req, res, true); });
     svr.Post(R"(/api/conversations/([^/]+)/approval)", [&d](const httplib::Request & req, httplib::Response & res) {
         json body;
-        if (!body_of(req, res, body)) return;
+        if (!parse_body(req, res, body)) return;
         const std::string decision = body.value("decision", "");
         if (decision != "approve" && decision != "deny")
             return send_error(res, 400, "decision must be approve or deny", "invalid_request");
@@ -468,6 +423,28 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         // every preview response gets (preview_headers in access.h), set after routing, in one place.
         res.set_header("Content-Disposition", "inline");
     });
+}
+
+// The folders the agent works in, and the skills it may use there.
+void register_workspace_routes(httplib::Server & svr, const AgentRouteDeps & d) {
+    // ---- workspaces ----
+    svr.Get("/api/workspaces",
+            [&d](const httplib::Request &, httplib::Response & res) { send_json(res, d.store->workspaces()); });
+    svr.Post("/api/workspaces", [&d](const httplib::Request & req, httplib::Response & res) {
+        if (refuse_chat_only(d, res)) return;
+        json body;
+        if (!parse_body(req, res, body)) return;
+        json w;
+        std::string err;
+        if (!d.store->add_workspace(body.value("path", ""), body.value("name", ""), w, err))
+            return send_error(res, 400, err, "not_a_folder");
+        send_json(res, w);
+    });
+    svr.Delete(R"(/api/workspaces/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
+        if (!d.store->remove_workspace(req.matches[1].str()))
+            return send_error(res, 404, "no such workspace", "not_found");
+        send_json(res, json{{"ok", true}});
+    });
 
     // ---- skills ----
     svr.Get("/api/skills", [&d](const httplib::Request & req, httplib::Response & res) {
@@ -484,7 +461,7 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     const auto write_skill = [&d](const httplib::Request & req, httplib::Response & res, const std::string & name,
                                   bool create) {
         json body;
-        if (!body_of(req, res, body)) return;
+        if (!parse_body(req, res, body)) return;
         Skill s;
         s.name = name.empty() ? body.value("name", "") : name;
         s.description = body.value("description", "");
@@ -518,7 +495,7 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     });
     svr.Patch(R"(/api/skills/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
         json body;
-        if (!body_of(req, res, body)) return;
+        if (!parse_body(req, res, body)) return;
         if (!body.contains("enabled") || !body["enabled"].is_boolean())
             return send_error(res, 400, "enabled must be a boolean", "invalid_request");
         const std::string name = req.matches[1].str();
@@ -538,7 +515,10 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         if (ec) return send_error(res, 500, "could not delete the skill: " + ec.message(), "failed");
         send_json(res, json{{"ok", true}});
     });
+}
 
+// Tasks the scheduler runs on their own.
+void register_schedule_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     // ---- tasks ----
     svr.Get("/api/tasks", [&d](const httplib::Request &, httplib::Response & res) {
         json out = json::array();
@@ -548,7 +528,7 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     });
     const auto put_task = [&d](const httplib::Request & req, httplib::Response & res, const std::string & id) {
         json body;
-        if (!body_of(req, res, body)) return;
+        if (!parse_body(req, res, body)) return;
         json task;
         if (!id.empty() && !d.store->task(id, task)) return send_error(res, 404, "no such task", "not_found");
         if (id.empty()) task = json{{"id", new_id("t")}, {"created", now_s()}, {"last_run", nullptr}};
@@ -579,13 +559,16 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         d.store->task(req.matches[1].str(), t);
         send_json(res, d.agent->task_view(t), 202);
     });
+}
 
+// The model providers a conversation may route to, and connecting other apps to this server.
+void register_connect_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     // ---- providers ----
     svr.Get("/api/providers",
             [&d](const httplib::Request &, httplib::Response & res) { send_json(res, d.store->providers()); });
     const auto put_provider = [&d](const httplib::Request & req, httplib::Response & res, const std::string & id) {
         json body;
-        if (!body_of(req, res, body)) return;
+        if (!parse_body(req, res, body)) return;
         json p = json::object();
         std::string key;
         if (!id.empty() && !d.store->provider(id, p, key)) return send_error(res, 404, "no such provider", "not_found");
@@ -653,6 +636,15 @@ void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
              [change](const httplib::Request & req, httplib::Response & res) { change(req, res, true); });
     svr.Delete(R"(/api/connect/([^/]+))",
                [change](const httplib::Request & req, httplib::Response & res) { change(req, res, false); });
+}
+
+} // namespace
+
+void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
+    register_conversation_routes(svr, d);
+    register_workspace_routes(svr, d);
+    register_schedule_routes(svr, d);
+    register_connect_routes(svr, d);
 }
 
 ConnectFacts local_connect_facts(const AgentRouteDeps & d) {

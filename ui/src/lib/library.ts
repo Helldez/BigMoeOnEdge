@@ -36,11 +36,13 @@ export interface LibraryRow {
 }
 
 /** Where a model on disk may be deleted from: the models folder, or a folder the person added
- *  (never one the server was launched with). Null when neither. */
+ *  (never one the server was launched with, nor the Hugging Face cache, which other programs share
+ *  and whose files are links). Null when neither. */
 export function deleteTarget(
   m: LocalModel,
   data: Pick<ModelsResponse, 'models_dir' | 'folders'>,
 ): { name: string; dir: string } | null {
+  if (m.repo) return null;
   const name = m.folder ? `${m.folder}/${m.name}` : m.name;
   if (m.dir === data.models_dir) return { name, dir: '' };
   if (data.folders?.chosen_scan_dirs.includes(m.dir)) return { name, dir: m.dir };

@@ -8,6 +8,7 @@
   import { agentApi } from '../../lib/agentApi';
   import { agent } from '../../stores/agent.svelte';
   import { t, tp } from '../../lib/text';
+  import { errorText } from '../../lib/api';
 
   let editing = $state<Provider | null>(null);
   let open = $state(false);
@@ -46,7 +47,7 @@
       open = false;
       await agent.refreshProviders();
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = errorText(err);
     } finally {
       saving = false;
       key = '';
@@ -63,7 +64,7 @@
       await agentApi.deleteProvider(p.id);
       await agent.refreshProviders();
     } catch (err) {
-      listError = err instanceof Error ? err.message : String(err);
+      listError = errorText(err);
     }
   }
 </script>

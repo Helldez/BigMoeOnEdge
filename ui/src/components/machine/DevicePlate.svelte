@@ -121,7 +121,7 @@
     display: flex;
     align-items: baseline;
     gap: var(--s2);
-    font-size: 1rem;
+    font-size: var(--fs-base);
     font-weight: 650;
     line-height: 1.25;
   }
@@ -147,7 +147,7 @@
   }
   .fig small {
     margin-left: 0.3rem;
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     font-weight: 500;
     letter-spacing: 0;
     color: var(--muted);
@@ -155,7 +155,7 @@
   .sub,
   .why {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     color: var(--muted);
     line-height: 1.4;
   }
@@ -180,7 +180,7 @@
   }
   .credit {
     margin: var(--s1) 0 0;
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--muted);
     overflow-wrap: anywhere;
   }

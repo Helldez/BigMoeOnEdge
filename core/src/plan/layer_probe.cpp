@@ -41,11 +41,13 @@
 #include "../io/platform_io.h"
 #include "../moe/tensor_names.h"
 #include "../moe/weight_matmul.h"
+#include "../util/units.h"
 
 #include "bmoe/log.h"
 #include "ggml-backend.h"
 #include "ggml.h"
 #include "gguf.h"
+#include "../util/backend_procs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -315,7 +317,7 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
     if (n_threads > 0) {
         ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
         auto set_threads =
-            reg ? (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads")
+            reg ? (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_set_n_threads)
                 : nullptr;
         if (set_threads) set_threads(backend, n_threads);
     }
@@ -390,14 +392,16 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
     }
     for (size_t di = 0; di < n_de; ++di) {
         const Matrix & m = L.dense[di];
-        ggml_tensor * xd = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, m.ne0, 1);
         ggml_tensor * xw = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, m.ne0, k_wide_batch);
         std::vector<float> vd, vw;
         fill_input(vd, (size_t) m.ne0, ++salt);
         fill_input(vw, (size_t) (m.ne0 * k_wide_batch), ++salt);
-        inputs.emplace_back(xd, std::move(vd));
         inputs.emplace_back(xw, std::move(vw));
         for (int rep = 0; rep < L.replicas_d; ++rep) {
+            // An input of its own for each copy, the same values: a backend may compute several products of
+            // one input as a single kernel, and copies sharing it would be timed as a group no layer has.
+            ggml_tensor * xd = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, m.ne0, 1);
+            inputs.emplace_back(xd, vd);
             ggml_tensor * w = ggml_new_tensor_2d(ctx, m.type, m.ne0, m.ne1);
             weights.emplace_back(w, &m);
             dec_d.push_back({weight_mul_mat(ctx, w, xd, &scales), rep == 0, (double) m.bytes.size()});
@@ -458,6 +462,97 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
     ggml_free(ctx);
     ggml_backend_free(backend);
     return r;
+}
+
+// The device's free memory as its backend reports it.
+uint64_t device_free(ggml_backend_dev_t dev) {
+    size_t free_b = 0, total_b = 0;
+    ggml_backend_dev_memory(dev, &free_b, &total_b);
+    return (uint64_t) free_b;
+}
+
+// One of the layer's matrices multiplied `width` tokens wide, for the memory the backend takes to do it:
+// the shapes and the types are the model's, the values are zeros, which cost the same memory. An expert
+// matrix that reads the hidden state reads one row per token, as the graph gives it; one that reads what
+// another expert matrix made reads a row per routed expert. False where the buffers did not fit or the
+// device did not compute it; a matrix it has no kernel for runs elsewhere and takes nothing here. The
+// device is asked for no more than a quarter of what it has free, as the other probes are.
+bool run_wide_matrix(
+    ggml_backend_t backend, ggml_backend_dev_t dev, const Layer & L, const Matrix & m, int64_t n_embd, int64_t width) {
+    const bool expert = m.expert_bytes > 0;
+    ggml_init_params ip{};
+    ip.mem_size = ggml_tensor_overhead() * 8 + ggml_graph_overhead();
+    ip.no_alloc = true;
+    ggml_context * ctx = ggml_init(ip);
+    if (!ctx) return false;
+    std::vector<ggml_tensor *> scales;
+    ggml_tensor *y = nullptr, *ids = nullptr;
+    if (expert) {
+        const int64_t rows = m.ne0 == n_embd && m.ne1 != n_embd ? 1 : L.k;
+        ggml_tensor * w = ggml_new_tensor_3d(ctx, m.type, m.ne0, m.ne1, m.n_held);
+        ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, m.ne0, rows, width);
+        ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, L.k, width);
+        y = weight_mul_mat_id(ctx, w, x, ids, &scales);
+    } else {
+        ggml_tensor * w = ggml_new_tensor_2d(ctx, m.type, m.ne0, m.ne1);
+        y = weight_mul_mat(ctx, w, ggml_new_tensor_2d(ctx, GGML_TYPE_F32, m.ne0, width), &scales);
+    }
+    bool ok = true;
+    if (y && ggml_backend_dev_supports_op(dev, y)) {
+        ggml_cgraph * gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, y);
+        uint64_t bytes = 0;
+        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t; t = ggml_get_next_tensor(ctx, t))
+            bytes += ggml_nbytes(t);
+        ggml_backend_buffer_t buf =
+            device_free(dev) / 4 >= bytes ? ggml_backend_alloc_ctx_tensors(ctx, backend) : nullptr;
+        ok = buf != nullptr;
+        if (buf) {
+            ggml_backend_buffer_clear(buf, 0);
+            if (ids) {
+                std::vector<int32_t> v((size_t) (L.k * width));
+                for (size_t i = 0; i < v.size(); ++i)
+                    v[i] = (int32_t) (i % (size_t) m.n_held);
+                ggml_backend_tensor_set(ids, v.data(), 0, ggml_nbytes(ids));
+            }
+            set_unit_scales(scales);
+            ok = ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS;
+            ggml_backend_synchronize(backend);
+            ggml_backend_buffer_free(buf);
+        }
+    }
+    ggml_free(ctx);
+    return ok;
+}
+
+// What the layer's matmuls make the backend keep at the widest pass a plan gives a device, and at half
+// of it (ComputeDevice::pass_work_bytes): read with the probe's own buffers freed, so what is missing is
+// the backend's. The narrower first, since what a backend keeps only grows. Nothing is reported unless
+// both widths ran.
+void measure_pass_work(ComputeDevice & d, ggml_backend_dev_t dev, const Layer & L, int64_t n_embd) {
+    const uint32_t width = PlannerPolicy::defaults().ubatch_max_device;
+    if (width < 2) return;
+    ggml_backend_t backend = detail::open_device(dev);
+    if (!backend) return;
+    const uint64_t before = device_free(dev);
+    const auto kept_at = [&](int64_t w, uint64_t & kept) {
+        for (const std::vector<Matrix> * half : {&L.experts, &L.dense})
+            for (const Matrix & m : *half)
+                if (!run_wide_matrix(backend, dev, L, m, n_embd, w)) return false;
+        const uint64_t now = device_free(dev);
+        kept = before > now ? before - now : 0;
+        return true;
+    };
+    uint64_t at_half = 0, at_full = 0;
+    if (before > 0 && kept_at(width / 2, at_half) && kept_at(width, at_full)) {
+        d.pass_work_width = width;
+        d.pass_work_half_bytes = at_half;
+        d.pass_work_bytes = std::max(at_half, at_full);
+        log_printf(LogLevel::Info, "real layer: %s keeps %.0f MiB for itself after a pass %u tokens wide, %.0f at half",
+                   d.name.c_str(), units::to_mib((double) d.pass_work_bytes), width,
+                   units::to_mib((double) d.pass_work_half_bytes));
+    }
+    ggml_backend_free(backend);
 }
 
 // The tokens of a node whose exact result is computed: enough rows to catch a kernel that differs per
@@ -606,8 +701,6 @@ double blended(const Part & dev, double host_rate) {
     return (dev.applied + dev.unsupported) / (dev.applied / dev.rate() + dev.unsupported / host_rate);
 }
 
-constexpr double k_gib = 1024.0 * 1024.0 * 1024.0;
-
 // The layer at prefill width, as one rate: the expert half priced for a prompt of k_wide_batch
 // tokens over the whole expert set (the per-expert batch is the prompt's, so the rate carries over),
 // the dense half at that width as measured.
@@ -640,9 +733,9 @@ bool probe_real_layer(HardwareProfile & hw, const ModelProfile & model) {
 
     const double host_e = ref.dec_e.rate(), host_d = ref.dec_d.rate();
     const double host_we = ref.wide_e.rate(), host_wd = ref.wide_d.rate();
-    hw.host_expert_gibs = host_e / k_gib;
-    hw.host_dense_gibs = host_d / k_gib;
-    hw.host_wide_matmul_gibs = wide_rate(L, host_we, host_wd) / k_gib;
+    hw.host_expert_gibs = units::to_gib(host_e);
+    hw.host_dense_gibs = units::to_gib(host_d);
+    hw.host_wide_matmul_gibs = units::to_gib(wide_rate(L, host_we, host_wd));
     hw.wide_batch = (uint32_t) k_wide_batch;
     host->expert_gibs = hw.host_expert_gibs;
     host->dense_gibs = hw.host_dense_gibs;
@@ -671,8 +764,11 @@ bool probe_real_layer(HardwareProfile & hw, const ModelProfile & model) {
         if (d.has_own_memory() && d.memory_free && d.memory_free < needed * 4) continue;
         const LayerRun run = run_layer(dev, L, 0);
         if (!run.ok) continue;
-        d.expert_gibs = blended(run.dec_e, host_e) / k_gib;
-        d.dense_gibs = blended(run.dec_d, host_d) / k_gib;
+        // Whether the memory is the device's own may still be unknown here (probe_device_costs settles it,
+        // after this): measured unless it is known to be the host's, and read by the plan only where it is not.
+        if (d.shares_host_memory != Tri::Yes) measure_pass_work(d, dev, L, (int64_t) model.n_embd);
+        d.expert_gibs = units::to_gib(blended(run.dec_e, host_e));
+        d.dense_gibs = units::to_gib(blended(run.dec_d, host_d));
         // Correctness first: at decode width a device that computes something else is refused for
         // good, whatever the synthetic probe concluded on its one matrix. Judged against the exact
         // result where the host itself meets the bound on it: two backends round differently (a device
@@ -689,7 +785,7 @@ bool probe_real_layer(HardwareProfile & hw, const ModelProfile & model) {
         const double we = run.wide_e.rate() > 0.0 ? blended(run.wide_e, host_we) : host_we;
         const double wd = run.wide_d.rate() > 0.0 ? blended(run.wide_d, host_wd) : host_wd;
         if (run.wide_e.rate() > 0.0 || run.wide_d.rate() > 0.0) {
-            d.wide_matmul_gibs = wide_rate(L, we, wd) / k_gib;
+            d.wide_matmul_gibs = units::to_gib(wide_rate(L, we, wd));
             const Tri ae = judged(run.wide_e, ref.wide_e, ex.wide_e, d.name.c_str(), "experts, wide", /*wide*/ true);
             const Tri ad = judged(run.wide_d, ref.wide_d, ex.wide_d, d.name.c_str(), "dense, wide", /*wide*/ true);
             d.wide_identity_ok = (ae == Tri::No || ad == Tri::No)     ? Tri::No

@@ -23,6 +23,15 @@ them. It runs on the hardware you already have, from a phone to a datacenter GPU
 integrated GPU, an NPU, or one or more graphics cards from any vendor, on Android, iOS, macOS, Windows
 and Linux. It is built on llama.cpp.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/how-it-works-dark.gif">
+    <img src="docs/assets/screens/how-it-works-light.gif" width="800" alt="A silent drawing in four scenes. A 36 GB model and 16 GB of memory: the experts used most stay in memory, the rest is read from the drive. The plan for a 16 GB laptop: storage, memory, GPU for the prompt, CPU for the answer, 20 tokens a second. The same plan on a phone, a PC with a card and several cards. Any MoE model, any quantization, on Android, iPhone, Mac, Windows and Linux.">
+  </picture>
+</p>
+
+<p align="center">▶ <a href="https://helldez.github.io/BigMoeOnEdge/#video">Watch the full video, with a voice</a> (2:50)</p>
+
 <table align="center">
 <tr>
 <td align="center" width="25%" valign="middle">
@@ -74,8 +83,8 @@ You can load any MoE GGUF that llama.cpp loads, in any quantization; the engine 
 Its answers match the model held whole in memory, and the tests compare the two byte for byte.
 
 You run it as a desktop or phone app, or as `bmoe-server`, which speaks the OpenAI and Anthropic APIs
-so coding agents can connect to it. The app also has an agent of its own, and it reads images when you
-add the model's projector file.
+so coding agents can connect to it. The app also has an agent of its own. It reads images with a model
+that has a projector, downloaded with it, and applies a LoRA adapter you choose.
 
 ## Platforms
 
@@ -183,7 +192,7 @@ With `--auto` the planner reads the model's header and measures the machine: mem
 each CPU, GPU and NPU. From those it decides where each weight lives, which device reads the prompt and
 which writes the answer, the cache sizes and the threads. It times the first answer and keeps what ran
 faster for the next load. Its rules name no device or platform, so a phone and a desktop get different
-plans from the same code, and it keeps any value you set yourself. The **Machine** screen shows each
+plans from the same code, and it keeps any value you set yourself. The **Wizard** shows each
 choice and the reason for it ([hardware-planning.md](docs/hardware-planning.md)).
 
 ## Performance
@@ -201,6 +210,7 @@ Decode in tokens per second, `--auto`, one stream; a range spans prose to code, 
 | **Windows laptop** | 16 GB | Qwen3.6-35B-A3B | 21 GB | flash | 5 |
 | **RTX 5090** | 32 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 239-307 |
 | **RTX 4090** | 24 GB + 108 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 168-225 |
+|  | 24 GB + 342 GB RAM | DeepSeek V4.1 Flash | 312 GB | RAM | 17 |
 | **RTX 3090** | 24 GB + 251 GB RAM | Qwen4-35B-A3B | 29 GB | GPU | 126-172 |
 |  |  | Inkling 2 Mini | 18 GB | GPU | 87 |
 | **RTX 5070 Ti** | 16 GB + 125 GB RAM | Qwen4-35B-A3B | 29 GB | RAM, GPU cache | 111-114 |

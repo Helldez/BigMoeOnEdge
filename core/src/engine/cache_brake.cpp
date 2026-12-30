@@ -1,4 +1,5 @@
 #include "cache_brake.h"
+#include "../util/stats.h"
 
 #include <algorithm>
 
@@ -6,9 +7,7 @@ namespace bmoe {
 
 double CacheBrake::reference() const {
     if (seen_ < pol_.warmup_tokens || recent_.empty()) return 0.0;
-    std::vector<double> v = recent_;
-    std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)(v.size() / 2), v.end());
-    return v[v.size() / 2];
+    return stats::upper_median(recent_);
 }
 
 bool CacheBrake::stalled(double compute_s) {

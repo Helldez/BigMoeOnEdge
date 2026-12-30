@@ -4,8 +4,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.background
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,13 +37,13 @@ import io.bigmoeonedge.app.data.LibraryRow
 import io.bigmoeonedge.app.data.ModelDownloader
 import io.bigmoeonedge.app.data.ModelManager
 import io.bigmoeonedge.app.data.RowState
-import io.bigmoeonedge.app.data.SafImport
-import io.bigmoeonedge.app.data.gbLabel
+import io.bigmoeonedge.app.data.formatBytes
 import io.bigmoeonedge.app.data.libraryRows
 import io.bigmoeonedge.app.data.resumeLabel
 import io.bigmoeonedge.app.engine.Advisor
 import io.bigmoeonedge.app.engine.Engine
 import io.bigmoeonedge.app.engine.LocalModel
+import io.bigmoeonedge.app.text.Words
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -77,8 +75,6 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
     var failed by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var refreshKey by remember { mutableStateOf(0) }
     var deleteTarget by remember { mutableStateOf<DeleteTarget?>(null) }
-    var importStatus by remember { mutableStateOf<String?>(null) }
-    var importFrac by remember { mutableStateOf(-1f) }
     var otherOpen by rememberSaveable { mutableStateOf(false) }
     var whereOpen by rememberSaveable { mutableStateOf(false) }
     // The entry the person just started: its row is scrolled to, now and again when it lands.
@@ -101,17 +97,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             }
         }
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        importStatus = "Importing…"
-        importFrac = -1f
-        scope.launch {
-            SafImport.importGguf(context, uri) { copied, total ->
-                importFrac = if (total > 0) (copied.toFloat() / total).coerceIn(0f, 1f) else -1f
-            }.onSuccess { importStatus = null; refreshKey++ }
-                .onFailure { importStatus = null; say(it.message ?: "import failed") }
-        }
-    }
+    val import = rememberGgufImport(onFailed = { say(it) }) { refreshKey++ }
 
     /** Start an entry's download, the app's own transfer; a refusal (no space) is thrown to the caller. */
     suspend fun startEntry(e: CatalogEntry) {
@@ -203,10 +189,8 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // A load that did not open the model is said by the status line, on every screen.
             EngineDown(engine)
-            if (engine.info?.state == "error") {
-                Text("Last load failed: ${engine.info?.error.orEmpty()}", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-            }
             if (engine.loading) {
                 // Seconds since the load began, so a long load reads as progress rather than as a hang.
                 // Counted from the engine's own start time, not this screen's: leaving and coming back
@@ -280,7 +264,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                     }
                     Text("Or a direct link to a gguf", fontWeight = FontWeight.Medium, fontSize = 14.sp)
                     LinkImport(onAdded = { e -> startEntry(e) })
-                    OutlinedButton(shape = Corner, onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Or pick a gguf on the phone") }
+                    OutlinedButton(shape = Corner, onClick = { import.pick() }, modifier = Modifier.fillMaxWidth()) { Text("Or pick a gguf on the phone") }
                 }
                 else -> {
                     // Any model on the site, first: the list below is what this phone is offered, never all there is.
@@ -296,12 +280,16 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                     yours.forEach { rowView(it) }
                     strays.forEach { (name, p) -> DownloadProgress(p, onCancel = { ModelDownloader.cancel(context, name) }) }
                     if (companions.isNotEmpty()) {
-                        Hint("${companions.size} companion ${if (companions.size == 1) "file" else "files"}: not models to load, by their headers.")
+                        Hint(Words.tp("models.companions", companions.size))
                         companions.forEach { m ->
-                            CompanionRow(m, onDelete = m.takeIf { serverDeleteName(it, models.modelsDir) != null || ModelManager.canDelete(it.files.map(::File)) }
+                            CompanionRow(m, onUse = { scope.launch { Engine.toggleCompanion(m).onFailure { say(it.message ?: "the setting was refused") } } }, onDelete = m.takeIf { serverDeleteName(it, models.modelsDir) != null || ModelManager.canDelete(it.files.map(::File)) }
                                 ?.let { { askDelete(m.name, m, serverDeleteName(m, models.modelsDir)) } })
                         }
                     }
+                    // The runs made here, each loadable again as it ran: one tap, nothing measured again.
+                    HorizontalDivider()
+                    Section(Words.t("models.runs"))
+                    RecentRuns(onFailure = { say(it) })
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Any other model", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
@@ -310,15 +298,11 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
                     if (otherOpen) {
                         Hint("A direct link to a gguf, or a file already on the phone.")
                         LinkImport(onAdded = { e -> startEntry(e) })
-                        OutlinedButton(shape = Corner, onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Pick a file") }
+                        OutlinedButton(shape = Corner, onClick = { import.pick() }, modifier = Modifier.fillMaxWidth()) { Text("Pick a file") }
                     }
                 }
             }
-            importStatus?.let { st ->
-                Text(st, fontSize = 12.sp)
-                if (importFrac >= 0f) LinearProgressIndicator(progress = { importFrac }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
+            ImportProgress(import)
 
             models?.let { m ->
                 Text(
@@ -348,7 +332,7 @@ fun ModelsScreen(modifier: Modifier = Modifier, onOpenChat: () -> Unit = {}) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isLoaded) Text("This model is loaded. Unload it first.", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-                    t.files.forEach { f -> Text("${f.name}, ${gbLabel(f.length())}", fontSize = 12.sp) }
+                    t.files.forEach { f -> Text("${f.name}, ${formatBytes(f.length())}", fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -447,7 +431,7 @@ private fun ModelRow(
         Text(
             listOfNotNull(
                 e?.quant?.ifEmpty { null },
-                gbLabel(size),
+                formatBytes(size),
                 m?.arch?.ifEmpty { null },
                 // How it runs is the header's to say: nothing while shards are missing or it is unread.
                 m?.takeIf { it.complete && it.arch.isNotEmpty() }?.let { if (it.streamable) "streams" else "not a MoE this build streams" },
@@ -532,15 +516,28 @@ private fun AdvisorAction(
     }
 }
 
-/** A file that goes with a model and is not one (a projector, a draft head): what it is, and Delete. */
+/**
+ * A file that goes with a model and is not one (a projector, a LoRA adapter, a draft head): what it is,
+ * which models it goes with, Delete, and [onUse] where it is used only once chosen.
+ */
 @Composable
-private fun CompanionRow(m: LocalModel, onDelete: (() -> Unit)?) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(m.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Hint(listOfNotNull(FileRole.label(m.role), gbLabel(m.bytes), m.arch.ifEmpty { null }, m.folder.ifEmpty { null }?.let { "in $it" }).joinToString(", "))
+private fun CompanionRow(m: LocalModel, onUse: () -> Unit, onDelete: (() -> Unit)?) {
+    Column {
+        Text(m.name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Hint(
+            listOf(FileRole.label(m.role), formatBytes(m.bytes), FileRole.goesWith(m.goesWith, m.fits), if (m.folder.isEmpty()) "" else "in ${m.folder}")
+                .filter { it.isNotEmpty() }.joinToString(", "),
+        )
+        val choosable = m.settingKey.isNotEmpty()
+        if (choosable) Hint(Words.t("models.adapter.help"))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (m.chosen) Chip(Words.t("models.adapter.used"), MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.weight(1f))
+            if (choosable && (m.chosen || !m.goesWith.isNullOrEmpty())) {
+                TextButton(shape = Corner, onClick = onUse) { Text(if (m.chosen) Words.t("models.adapter.stop") else Words.t("models.adapter.use")) }
+            }
+            if (onDelete != null) TextButton(shape = Corner, onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
-        if (onDelete != null) TextButton(shape = Corner, onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
     }
 }
 

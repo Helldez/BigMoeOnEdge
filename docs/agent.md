@@ -91,8 +91,12 @@ tool (built-in or MCP) or the route (local model or provider), since it reads on
 the round ends the same card, by its `id`, runs the call; a card whose call will not run (the run
 stopped, the answer ended first) ends `denied` or `error` with why, live only, since the stored
 conversation keeps what a round decided. Its tool calls run under the mode, their results are appended, and the next round asks again, until an
-answer that calls no tool or the round limit (30 rounds per message; a notice says so, and another
-message lets it go on). The same call failing the same way three times in a row also stops the run,
+answer that calls no tool. After the setting Agent rounds before asking (`agent-rounds`, 30 by
+default, 0 never asks) the run pauses on a card, a `tool` item with `tool: "keep_going"` in state
+`waiting`, answered like any approval: yes runs as many rounds again in the same run, so the
+context it built is reused rather than read again, which on a machine without a GPU can take hours
+(#947); no stops it with a notice, and another message lets it go on. The card is no call and no
+model sees it. A scheduled task has nobody to ask, so it stops at the limit with a warning. The same call failing the same way three times in a row also stops the run,
 with a notice: a small model that repeats a refused call would otherwise spend every round on it.
 So does the same call, name and arguments alike, asked a fifth time in one message, whatever it
 answered: a loop that alternates a call that works with one that fails never fails twice in a row.
@@ -111,7 +115,16 @@ conversation starts without one. Nothing the model reads before the conversation
 part apart and what it takes of the context, and every UI shows it beside the field that edits the
 person's part (#625). A client of the chat endpoints sends its own as a `system` message, as before.
 
-When a request no longer fits the context (the engine refuses it with `context_full`), the oldest
+When the built-in local chat without a workspace fills the context, it leaves out the oldest
+complete user turns, keeping the system prompt and the most recent turn. A notice says how many
+messages the model no longer sees. They remain visible; editing an old message branches from the
+transcript as it stood there. Loading a larger context tries the full transcript again; another
+trim is needed only if it still does not fit. The engine aims to leave half the context free,
+but keeps even a larger latest turn if it fits. Images go with their turns. Only the retained prompt is prefilled,
+from scratch; an answer already in flight still stops at its token limit. If the system prompt and
+latest turn alone do not fit, the run says so instead of dropping either.
+
+For a workspace agent whose request no longer fits (the engine refuses it with `context_full`), the oldest
 long tool result is marked `shortened` and the round is asked again, one result at a time; a notice
 says it once. The person's messages are never dropped: when every result is short and it still does
 not fit, the run ends with an error notice that says to start a new conversation or load the model
@@ -242,7 +255,8 @@ owns (`set`): the provider pointing at this server, the model, its context and t
 asks for, whether it reads images and reasons. Connect changes those keys in place and nothing else
 (`server/config_edit`): comments, order and every other key stay as the person wrote them, in
 JSON (with comments, trailing commas and JSON5's bare keys), TOML (top-level keys and whole tables)
-and YAML (block mappings). A file it cannot read is refused with the reason and not touched; a
+and YAML (block mappings, and mappings in braces, of the whole file or of one key, where the new key is
+written inside them). A file it cannot read is refused with the reason and not touched; a
 change to several files is all or none. The first Connect keeps a copy of each file it changes
 (`<file>.bmoe-backup-<UTC time>`).
 
@@ -364,7 +378,7 @@ All JSON; errors are `{"error", "code"}` as everywhere in the API. Times are Uni
 
 | Route | Body / answer |
 |---|---|
-| `GET /api/agent` | `{tools, commands, agents: [{id, name, available, missing}], mcp: [{name, command, state, error?, tools: [{name, description}]}]}`: whether conversations here have tools and commands, the agents one may use (the built-in one first; none where commands cannot run), and the MCP servers with their tools as the model calls them (`state` `running`, `stopped` or `failed`; starting the ones not started; `[]` to a client on the network) |
+| `GET /api/agent` | `{tools, commands, agents: [{id, name, available, missing}], mcp: [{name, command, state, error?, tools: [{name, description}]}], image_limits: {max_images, max_bytes}}`: whether conversations here have tools and commands, the agents one may use (the built-in one first; none where commands cannot run), and the MCP servers with their tools as the model calls them (`state` `running`, `stopped` or `failed`; starting the ones not started; `[]` to a client on the network), and how many images one message may carry and how large each may be |
 | `GET /api/workspaces` | `[{id, name, path}]` |
 | `POST /api/workspaces` | `{path, name?}` → the workspace; `400 not_a_folder` |
 | `DELETE /api/workspaces/<id>` | forgets the folder, touches no file |

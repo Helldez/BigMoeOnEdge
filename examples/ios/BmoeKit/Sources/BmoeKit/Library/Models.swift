@@ -16,9 +16,16 @@ public struct LocalModel: Equatable, Sendable, Identifiable {
     public let arch: String
     public let streamable: Bool
     public let complete: Bool
-    /// What its header says it is for: `model`, `projector`, `draft`, `other`; "" when the header
+    /// What its header says it is for: `model`, `projector`, `draft`, `adapter`, `other`; "" when the header
     /// could not be read (`FileRole`).
     public let role: String
+    /// A companion file: the models listed that it goes with; nil from a server that does not say.
+    public let goesWith: [String]?
+    /// The models a projector fits that no load pairs it with by itself: chosen in Settings.
+    public let fits: [String]?
+    /// A companion used only where it is chosen: the setting that names it, "" for the others.
+    public let settingKey: String
+    public let chosen: Bool
     public var id: String { path }
 
     public init(_ j: JSON) {
@@ -33,6 +40,10 @@ public struct LocalModel: Equatable, Sendable, Identifiable {
         streamable = j["streamable"].bool(or: false)
         complete = j["complete"].bool(or: true)
         role = j["role"].string(or: "")
+        goesWith = j["goes_with"].array?.map { $0.string(or: "") }
+        fits = j["fits"].array?.map { $0.string(or: "") }
+        settingKey = j["setting"]["key"].string(or: "")
+        chosen = j["setting"]["chosen"].bool(or: false)
     }
 }
 
@@ -47,11 +58,29 @@ public enum FileRole {
 
     public static func label(_ role: String) -> String {
         switch role {
-        case "projector": return "projector"
-        case "draft": return "draft head"
-        case "model": return "model"
-        default: return "not a model"
+        case "projector": return Words.t("role.projector")
+        case "draft": return Words.t("role.draft")
+        case "adapter": return Words.t("role.adapter")
+        case "model": return Words.t("role.model")
+        default: return Words.t("role.other")
         }
+    }
+
+    /// Which of the models listed a companion file goes with, in words; "" where the server does not say.
+    /// Two are named and the rest counted. One it goes with by none of them but `fits` (a projector no
+    /// load takes by itself) says so, and where a person chooses it.
+    public static func goesWith(_ models: [String]?, fits: [String]? = nil) -> String {
+        guard let models else { return "" }
+        if !models.isEmpty { return naming(models, "models.companion.for", "models.companion.forMore") }
+        if let fits, !fits.isEmpty { return naming(fits, "models.companion.fits", "models.companion.fitsMore") }
+        return Words.t("models.companion.forNone")
+    }
+
+    /// The first models named in `one`, the rest counted in `more`. words-family: models.companion.
+    private static func naming(_ models: [String], _ one: String, _ more: String) -> String {
+        let named = 2
+        let names = models.prefix(named).joined(separator: ", "), n = models.count - named
+        return n > 0 ? Words.t(more, ["names": names, "n": n]) : Words.t(one, ["names": names])
     }
 
     /// The models first, the companion files after them, each in the order given.
@@ -193,22 +222,32 @@ public struct ModelsList: Equatable, Sendable {
     }
 }
 
-/// How the app writes a size: decimal units, the ones the model repositories quote. Quoting a model
-/// as 17.0 GB and then refusing it for "15 GiB" reads as a bug though both are true. Below a gigabyte
-/// the unit steps down, so a small file (a draft head, a test model) never reads as 0.0 GB.
+/// How every screen writes a size: binary units, the web UI's `formatBytes` (ui/src/lib/format.ts)
+/// to the character, so one file reads the same on the three UIs and beside the memory figures,
+/// which are binary too. One decimal below 100 of a unit, none from 100 up, none for bytes; the
+/// shared cases are ui/src/lib/parity.json.
 public enum ByteText {
-    public static func gb(_ bytes: Int64) -> String {
-        let b = Double(max(0, bytes))
-        if b >= 1e9 { return String(format: "%.1f GB", b / 1e9) }
-        if b >= 1e6 { return String(format: "%.0f MB", b / 1e6) }
-        return String(format: "%.0f KB", b / 1e3)
+    static let units = ["B", "KiB", "MiB", "GiB", "TiB"]
+
+    public static func format(_ bytes: Int64) -> String { format(Double(bytes)) }
+
+    public static func format(_ bytes: Double) -> String {
+        guard bytes.isFinite, bytes >= 0 else { return "?" }
+        var v = bytes
+        var u = 0
+        while v >= 1024, u < units.count - 1 {
+            v /= 1024
+            u += 1
+        }
+        // The web's toFixed: a half rounds up (1.25 KiB to "1.3"), where printf would round it to even.
+        return "\(TurnFigures.fixed(v, u == 0 || v >= 100 ? 0 : 1)) \(units[u])"
     }
-    /// A catalog row's action when part of it is already on the device, worded as the web UI and
-    /// the Android app word it, so the same stopped download reads the same everywhere.
+
+    /// A catalog row's action when part of it is already on the device: what is there and the
+    /// whole, in the units the progress beside it uses (the web's `resumeLabel`).
     public static func resume(received: Int64, total: Int64) -> String {
-        String(format: "Resume (%.1f of %@)", Double(received) / 1e9, gb(total))
+        Words.t("models.resume", ["got": format(received), "total": format(total)])
     }
-    public static func mib(_ mib: Double) -> String {
-        mib >= 1024 ? String(format: "%.1f GiB", mib / 1024) : String(format: "%.0f MiB", mib)
-    }
+
+    public static func mib(_ mib: Double) -> String { format(mib * 1024 * 1024) }
 }

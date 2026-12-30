@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # What the Vulkan and OpenCL backends need to cross-compile for Android, and the NDK does not carry.
 #
-# The NDK has libvulkan.so, glslc and the Vulkan C headers, but not the C++ bindings ggml-vulkan
-# includes (vulkan.hpp), not SPIRV-Headers, and nothing of OpenCL. This script fetches the four
-# Khronos repositories at pinned tags, builds the OpenCL ICD loader for the target and installs
-# everything under one prefix:
+# The NDK has libvulkan.so and the Vulkan C headers, but not the C++ bindings ggml-vulkan includes
+# (vulkan.hpp), and nothing of OpenCL. (ggml-vulkan builds its own shader compiler, shaderc with the
+# SPIR-V sources it needs, and compiles its shaders on the device: no glslc and no SPIRV-Headers.)
+# This script fetches the three Khronos repositories at pinned tags, builds the OpenCL ICD loader for
+# the target and installs everything under one prefix:
 #
 #   <prefix>/include/vulkan/            Vulkan-Headers (C and C++)
-#   <prefix>/share/cmake/SPIRV-Headers/ SPIRV-Headers' CMake package
 #   <prefix>/include/CL/                OpenCL-Headers
 #   <prefix>/lib/libOpenCL.so           the Khronos ICD loader, built with the NDK
 #   <prefix>/cmake-flags                the cmake arguments that point a build at all of the above
@@ -30,10 +30,8 @@ NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 [ -n "$NDK" ] && [ -d "$NDK" ] || { echo "set ANDROID_NDK_HOME (or ANDROID_NDK_ROOT) to the NDK"; exit 1; }
 PLATFORM="${ANDROID_PLATFORM:-android-29}"
 
-# One tag family per SDK release, so the headers and the shader tooling agree with each other; the
-# OpenCL pair is one Khronos release. Bump the four together.
+# The Vulkan headers of one SDK release; the OpenCL pair is one Khronos release, bumped together.
 VULKAN_HEADERS_TAG=vulkan-sdk-1.4.357.0
-SPIRV_HEADERS_TAG=vulkan-sdk-1.4.357.0
 OPENCL_HEADERS_TAG=v2025.07.22
 OPENCL_ICD_LOADER_TAG=v2025.07.22
 
@@ -49,7 +47,6 @@ fetch() { # repo tag dir
 }
 
 fetch Vulkan-Headers    "$VULKAN_HEADERS_TAG"    "$SRC/Vulkan-Headers"
-fetch SPIRV-Headers     "$SPIRV_HEADERS_TAG"     "$SRC/SPIRV-Headers"
 fetch OpenCL-Headers    "$OPENCL_HEADERS_TAG"    "$SRC/OpenCL-Headers"
 fetch OpenCL-ICD-Loader "$OPENCL_ICD_LOADER_TAG" "$SRC/OpenCL-ICD-Loader"
 
@@ -57,8 +54,6 @@ fetch OpenCL-ICD-Loader "$OPENCL_ICD_LOADER_TAG" "$SRC/OpenCL-ICD-Loader"
 # make, and the generator is otherwise whatever cmake defaults to.
 cmake -S "$SRC/Vulkan-Headers" -B "$SRC/Vulkan-Headers/build" -G Ninja -DCMAKE_INSTALL_PREFIX="$PREFIX" >/dev/null
 cmake --install "$SRC/Vulkan-Headers/build" >/dev/null
-cmake -S "$SRC/SPIRV-Headers" -B "$SRC/SPIRV-Headers/build" -G Ninja -DCMAKE_INSTALL_PREFIX="$PREFIX" >/dev/null
-cmake --install "$SRC/SPIRV-Headers/build" >/dev/null
 cmake -S "$SRC/OpenCL-Headers" -B "$SRC/OpenCL-Headers/build" -G Ninja -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DBUILD_TESTING=OFF -DOPENCL_HEADERS_BUILD_TESTING=OFF -DOPENCL_HEADERS_BUILD_CXX_TESTS=OFF >/dev/null
 cmake --install "$SRC/OpenCL-Headers/build" >/dev/null
@@ -77,23 +72,11 @@ cmake --install "$SRC/OpenCL-ICD-Loader/build" >/dev/null
 [ -f "$PREFIX/lib/libOpenCL.so" ] && [ ! -L "$PREFIX/lib/libOpenCL.so" ] ||
     { echo "the ICD loader did not produce a plain libOpenCL.so under $PREFIX/lib"; exit 1; }
 
-# glslc runs on the build host; the NDK carries one per host.
-case "$(uname -s)" in
-    Darwin) HOST=darwin-x86_64 ;;
-    Linux)  HOST=linux-x86_64 ;;
-    *)      HOST=windows-x86_64 ;;
-esac
-GLSLC="$NDK/shader-tools/$HOST/glslc"
-[ -x "$GLSLC" ] || GLSLC="$(command -v glslc || true)"
-[ -n "$GLSLC" ] || { echo "no glslc: the NDK's shader-tools are missing and none is on PATH"; exit 1; }
-
 # The NDK toolchain confines find_path, find_library and find_package to CMAKE_FIND_ROOT_PATH and
 # appends the NDK to whatever the caller set, so the prefix listed first wins for the headers
-# both have (vulkan/vulkan.h) and the NDK still supplies libvulkan.so. Programs are looked up on
-# the host, hence glslc by path.
+# both have (vulkan/vulkan.h) and the NDK still supplies libvulkan.so.
 cat > "$PREFIX/cmake-flags" <<EOF
 -DCMAKE_FIND_ROOT_PATH=$PREFIX
--DVulkan_GLSLC_EXECUTABLE=$GLSLC
 -DOpenCL_INCLUDE_DIR=$PREFIX/include
 -DOpenCL_LIBRARY=$PREFIX/lib/libOpenCL.so
 EOF

@@ -54,6 +54,7 @@ const info = () => ({
   error: '',
   model: engine.model,
   generating: engine.generating,
+  load_model: engine.model?.path ?? '',
 });
 
 const workspaces = [{ id: 'w1', name: 'website', path: '/home/me/projects/website' }];
@@ -192,7 +193,7 @@ const PARAMS = [
   { key: 'cache-mib', label: 'Expert cache', type: 'int', group: 'memory', group_label: 'Memory', group_help: 'What stays in memory.', group_order: 2, level: 'advanced', scope: 'session', help: 'Memory kept for experts.', flag: '--cache-mib', default: 0, accepts_auto: true, unit: 'MiB', special: [{ value: 0, label: 'off' }] },
 ];
 
-const CONFIG = { values: { 'ctx-size': 16384, 'n-predict': 2048, think: true, 'cache-mib': 'auto' }, user_keys: ['ctx-size'], launch_keys: [], args: ['--ctx-size', '16384'], valid: true, error: '', reload_required: false, reload_keys: [], plan: null, auto_plan: true };
+const CONFIG = { agent_think: true, values: { 'ctx-size': 16384, 'n-predict': 2048, think: true, 'cache-mib': 'auto' }, user_keys: ['ctx-size'], launch_keys: [], args: ['--ctx-size', '16384'], valid: true, error: '', reload_required: false, reload_keys: [], plan: null, auto_plan: true };
 
 const MODELS = {
   models_dir: '/home/me/models',
@@ -242,8 +243,8 @@ const DISCOVER = {
 };
 
 const RUNS = [
-  { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 3600, auto: true, sentence: 'Experts stream from storage, with a 5.0 GiB cache', predicted_tok_s: 28, measured_tok_s: 29.4, tokens: 412, changed: [] },
-  { model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 7200, auto: false, sentence: 'Experts stream from storage, with a 1.5 GiB cache', predicted_tok_s: 17, measured_tok_s: 15.8, tokens: 230, changed: [{ key: 'cache-mb', label: 'Expert cache', value_text: '1.5 GiB' }] },
+  { id: '2', current: false, loadable: true, model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 3600, auto: true, sentence: 'Experts stream from storage, with a 5.0 GiB cache', predicted_tok_s: 28, measured_tok_s: 29.4, tokens: 412, changed: [] },
+  { id: '1', current: false, loadable: true, model: 'Example-MoE-35B-A3B-Q4_K_M.gguf', started: Date.now() / 1000 - 7200, auto: false, sentence: 'Experts stream from storage, with a 1.5 GiB cache', predicted_tok_s: 17, measured_tok_s: 15.8, tokens: 230, changed: [{ key: 'cache-mb', label: 'Expert cache', value_text: '1.5 GiB' }] },
 ];
 
 const BACKENDS = {
@@ -334,6 +335,22 @@ function body(req: Req): Promise<Json> {
     });
   });
 }
+
+let mockRecording = false;
+let mockRecords = ['bmoe-20261211-101500.csv', 'bmoe-20261210-183000.csv'];
+const RECORD_CSV = [
+  '# bmoe_metrics v=server engine=0.56.0 model=Qwen3-30B-A3B-Q4_K_M.gguf arch=qwen3moe n_ctx=8192 n_expert_used=8 streaming=1 compute_threads=6 busy_threads=8',
+  '# cache_mb=4096 dense=anon',
+  'step,steps,wall_ms,io_ms,compute_ms,mgmt_ms,stall_ms,flash_wait_ms,read_mib,cache_hit_pct,cache_budget_mib,rss_mib,mem_available_mib,majflt,cpu_ms,dense_resident_frac,mtp_batch,cpu_temp_c,turn',
+  ...Array.from({ length: 60 }, (_, i) => {
+    const wall = 90 + 30 * Math.sin(i / 5);
+    const io = 25 + 15 * Math.sin(i / 5 + 0.3);
+    return [i + 1, 60, wall.toFixed(2), io.toFixed(2), (wall - io - 4).toFixed(2), 4, 0, io.toFixed(2), (io / 3).toFixed(2), i < 2 ? -1 : (60 + i / 3).toFixed(1), 4096, 9000 + i, 3000 - i, i % 7 === 0 ? 3 : 0, (wall * 5).toFixed(1), 0.98, 1, (50 + i / 10).toFixed(1), 0].join(',');
+  }),
+  '# summary turn=0 tokens=60 tok/s=11.1 prefill_s=1.2 n_prompt=40 n_past=100 cache_hit_pct=70 read_mib=600 majflt_tok=0.2 cpu_s_tok=0.45',
+  '',
+].join('\n');
+const LOG_LINES = ['bmoe-server: listening on 127.0.0.1:8765', 'plan: measured storage 3.1 GB/s', 'session: loaded Qwen3-30B-A3B-Q4_K_M.gguf'];
 
 function send(res: Res, status: number, data: unknown, type = 'application/json') {
   res.statusCode = status;
@@ -428,25 +445,34 @@ async function handle(req: Req, res: Res, next: () => void) {
     return send(res, 200, CONFIG);
   }
   if (p === '/api/plan') return send(res, 200, PLAN_FIXTURE);
-  // A tried change, priced: a smaller cache is slower, a larger one does not fit; anything else moves nothing.
-  if (p === '/api/plan/try' && m === 'POST') {
-    const { values = {} } = (await body(req)) as { values?: Record<string, unknown> };
-    const cache = Number(values['cache-mb'] ?? values['cache-mib']);
-    const base = 1 / PLAN_FIXTURE.predicted.s_per_token;
-    const effects: unknown[] = [];
-    let rate = base;
-    if (cache > 0 && cache < 5000) {
-      rate = base * (0.4 + (0.6 * cache) / 5000);
-      effects.push({ code: 'speed', tone: 'warn', text: `Answers about ${Math.round((1 - rate / base) * 100)}% slower than the automatic plan.`, before: base, after: rate });
-    } else if (cache > 12000) {
-      effects.push({ code: 'memory', tone: 'err', text: 'Needs more memory than is free for it: the system may slow everything down, or close the model.' });
-    } else {
-      effects.push({ code: 'speed', tone: 'ok', text: 'About as fast as the automatic plan.', before: base, after: rate });
-    }
-    const tried = { ...PLAN_FIXTURE, predicted: { ...PLAN_FIXTURE.predicted, s_per_token: 1 / rate } };
-    return send(res, 200, { ...tried, effects, tried: values });
-  }
   if (p === '/api/runs') return send(res, 200, { runs: RUNS });
+  // A run loaded again: its model, as it ran (the mock keeps no settings to set back).
+  if (p === '/api/runs/load' && m === 'POST') {
+    const { id } = (await body(req)) as { id?: string };
+    if (!RUNS.some((r) => r.id === id)) return send(res, 404, { error: { message: 'no such run' } });
+    startLoad(PLAN_FIXTURE.model);
+    return send(res, 202, info());
+  }
+  if (p === '/api/last-load/dismiss' && m === 'POST') return send(res, 200, info());
+  // Metrics records and the engine log: one record, kept in memory while the mock runs.
+  if (p === '/api/metrics/records' && m === 'GET')
+    return send(res, 200, { recording: mockRecording, records: mockRecords.map((name) => ({ name, bytes: RECORD_CSV.length, modified: 1797000000, current: false })) });
+  if (p === '/api/metrics/recording' && m === 'POST') {
+    const { on } = (await body(req)) as { on?: boolean };
+    mockRecording = on === true;
+    return send(res, 200, { recording: mockRecording });
+  }
+  if (p.startsWith('/api/metrics/records/')) {
+    const name = decodeURIComponent(p.slice('/api/metrics/records/'.length));
+    if (!mockRecords.includes(name)) return send(res, 404, { error: 'no such record' });
+    if (m === 'DELETE') {
+      mockRecords = mockRecords.filter((n) => n !== name);
+      return send(res, 200, { ok: true });
+    }
+    return send(res, 200, RECORD_CSV, 'text/csv');
+  }
+  if (p === '/api/log') return send(res, 200, { lines: LOG_LINES });
+  if (p === '/api/log/text') return send(res, 200, LOG_LINES.join('\n') + '\n', 'text/plain');
   if (p === '/api/discover') return send(res, 200, DISCOVER);
   // The header check of a catalog entry, with the plan's price for this machine.
   if (p === '/api/models/inspect' && m === 'POST') {
@@ -487,6 +513,7 @@ async function handle(req: Req, res: Res, next: () => void) {
     return send(res, 200, {
       tools: true,
       commands: true,
+      image_limits: { max_images: 8, max_bytes: 16 * 1024 * 1024 },
       agents: [
         { id: 'builtin', name: 'Built-in', available: true },
         { id: 'claude-code', name: 'Claude Code', available: true, missing: [] },

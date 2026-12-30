@@ -1,11 +1,9 @@
 #include "update_service.h"
 
+#include "fs_util.h"
 #include "download_policy.h"
+#include "platform.h"
 #include "sha256.h"
-
-// See model_library.cpp for why the subprocess header's chdir support is off.
-#define SUBPROCESS_HAVE_CWD 0
-#include "sheredom/subprocess.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -18,18 +16,9 @@ namespace bmoe::server {
 
 namespace {
 
-constexpr const char * kFeedCacheDir = "feed";
-constexpr const char * kFeedFile = "feed.json";
-constexpr const char * kSignatureSuffix = ".sig";
-
-bool read_file(const fs::path & p, std::string & out) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    out = ss.str();
-    return true;
-}
+constexpr const char * k_feed_cache_dir = "feed";
+constexpr const char * k_feed_file = "feed.json";
+constexpr const char * k_signature_suffix = ".sig";
 
 bool write_file(const fs::path & p, const std::string & data) {
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
@@ -51,26 +40,9 @@ std::vector<std::string> lines_of(const std::string & text) {
 } // namespace
 
 int run_system_command(const std::vector<std::string> & argv, std::string & output) {
-    output.clear();
-    std::vector<const char *> cmd;
-    for (const std::string & a : argv)
-        cmd.push_back(a.c_str());
-    cmd.push_back(nullptr);
-    subprocess_s proc;
-    const int opts = subprocess_option_search_user_path | subprocess_option_inherit_environment |
-                     subprocess_option_no_window | subprocess_option_combined_stdout_stderr;
-    if (subprocess_create(cmd.data(), opts, &proc) != 0) return -1;
-    // Read before the join: a listing can be longer than a pipe holds.
-    if (FILE * o = subprocess_stdout(&proc)) {
-        char buf[4096];
-        size_t n = 0;
-        while ((n = std::fread(buf, 1, sizeof(buf), o)) > 0)
-            output.append(buf, n);
-    }
-    int rc = 0;
-    subprocess_join(&proc, &rc);
-    subprocess_destroy(&proc);
-    return rc;
+    platform::Captured c = platform::run_captured(argv);
+    output = std::move(c.output);
+    return c.started ? c.code : -1;
 }
 
 std::vector<std::string> finish_pending_packs(const std::string & backends_root) {
@@ -141,7 +113,7 @@ void UpdateService::publish(const std::string & kind,
 bool UpdateService::fetch_feed(std::string & err, int & status) {
     std::string body, sig;
     // The signature first: it is the small one, and without it the feed is not read at all.
-    if (!net_.get(cfg_.feed_url + kSignatureSuffix, 0, 0, "", sig, err)) {
+    if (!net_.get(cfg_.feed_url + k_signature_suffix, 0, 0, "", sig, err)) {
         err = "could not read the feed's signature: " + err;
         status = 502;
         return false;
@@ -158,10 +130,10 @@ bool UpdateService::fetch_feed(std::string & err, int & status) {
     }
     // Kept as it came, signature and all, and checked again whenever it is read back.
     std::error_code ec;
-    const fs::path dir = fs::u8path(cfg_.data_dir) / kFeedCacheDir;
+    const fs::path dir = fs::u8path(cfg_.data_dir) / k_feed_cache_dir;
     fs::create_directories(dir, ec);
-    write_file(dir / kFeedFile, body);
-    write_file(dir / (std::string(kFeedFile) + kSignatureSuffix), sig);
+    write_file(dir / k_feed_file, body);
+    write_file(dir / (std::string(k_feed_file) + k_signature_suffix), sig);
     std::lock_guard<std::mutex> lk(m_);
     feed_ = std::move(feed);
     return true;
@@ -172,9 +144,10 @@ bool UpdateService::load_cached_feed() {
         std::lock_guard<std::mutex> lk(m_);
         if (feed_) return true;
     }
-    const fs::path dir = fs::u8path(cfg_.data_dir) / kFeedCacheDir;
+    const fs::path dir = fs::u8path(cfg_.data_dir) / k_feed_cache_dir;
     std::string body, sig, err;
-    if (!read_file(dir / kFeedFile, body) || !read_file(dir / (std::string(kFeedFile) + kSignatureSuffix), sig))
+    if (!read_file_bytes(dir / k_feed_file, body) ||
+        !read_file_bytes(dir / (std::string(k_feed_file) + k_signature_suffix), sig))
         return false;
     auto feed = std::make_unique<Feed>();
     if (!read_signed_feed(body, sig, key_, *feed, err)) return false;

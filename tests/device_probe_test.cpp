@@ -7,9 +7,12 @@
 #include "bmoe/hardware_profile.h"
 #include "bmoe/probe.h"
 
+#include "../core/src/plan/open_device.h"
+#include "ggml-backend-impl.h"
 #include "ggml-backend.h"
 
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 
 static int failures = 0;
@@ -21,8 +24,48 @@ static int failures = 0;
         }                                                                                                              \
     } while (0)
 
+// device_computes: what tells a device that is lost from a graph that failed once. The device here is this
+// build's CPU with its graph compute replaced, in the three ways a backend answers for a device it lost.
+static enum ggml_status graph_fails(ggml_backend_t, ggml_cgraph *) {
+    return GGML_STATUS_FAILED;
+}
+static enum ggml_status graph_throws(ggml_backend_t, ggml_cgraph *) {
+    throw std::runtime_error("device lost");
+}
+static enum ggml_status graph_undone(ggml_backend_t, ggml_cgraph *) {
+    return GGML_STATUS_SUCCESS; // reported done, nothing written
+}
+static enum ggml_status (*s_compute)(ggml_backend_t, ggml_cgraph *) = nullptr;
+static ggml_backend_dev_t s_cpu = nullptr;
+static ggml_backend_t open_replaced(ggml_backend_dev_t, const char * params) {
+    ggml_backend_t b = ggml_backend_dev_init(s_cpu, params);
+    if (b && s_compute) b->iface.graph_compute = s_compute;
+    return b;
+}
+static ggml_backend_t open_nothing(ggml_backend_dev_t, const char *) {
+    return nullptr;
+}
+
+static void lost_device_checks() {
+    s_cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    CHECK(s_cpu != nullptr, "the host's device is registered");
+    if (!s_cpu) return;
+    ggml_backend_device dev = *s_cpu;
+    dev.iface.init_backend = open_replaced;
+    CHECK(bmoe::detail::device_computes(&dev), "a device that computes is not lost");
+    s_compute = graph_fails;
+    CHECK(!bmoe::detail::device_computes(&dev), "a device whose graphs fail is lost");
+    s_compute = graph_throws;
+    CHECK(!bmoe::detail::device_computes(&dev), "a device whose graphs throw is lost");
+    s_compute = graph_undone;
+    CHECK(!bmoe::detail::device_computes(&dev), "a device that reports a graph it did not compute is lost");
+    dev.iface.init_backend = open_nothing;
+    CHECK(!bmoe::detail::device_computes(&dev), "a device that does not open is lost");
+}
+
 int main() {
     bmoe::register_backends();
+    lost_device_checks();
     const bmoe::HardwareProfile hw = bmoe::probe_hardware(nullptr);
 
     const auto listed = [&](const std::string & name) {

@@ -34,9 +34,11 @@
 #include "layer_probe.h"
 #include "open_device.h"
 #include "../moe/weight_matmul.h"
+#include "../util/units.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
+#include "../util/backend_procs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -171,7 +173,7 @@ RunResult run_gemv(ggml_backend_dev_t dev, const Probe & p, int n_threads, bool 
     if (n_threads > 0) {
         ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
         auto set_threads =
-            reg ? (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads")
+            reg ? (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, bmoe::procs::k_set_n_threads)
                 : nullptr;
         if (set_threads) set_threads(backend, n_threads);
     }
@@ -247,7 +249,7 @@ RunResult run_gemv(ggml_backend_dev_t dev, const Probe & p, int n_threads, bool 
                     // Weight bytes APPLIED per second: every weight is used once per token of the
                     // batch, so at width 1 this is the bandwidth figure and at any other width the
                     // two sides of a ratio are still the same quantity.
-                    r.gibs = (double) ggml_nbytes(w) * (double) p.batch * reps / secs / (1024.0 * 1024.0 * 1024.0);
+                    r.gibs = units::to_gib((double) ggml_nbytes(w) * (double) p.batch * reps / secs);
                     r.out.resize((size_t) (p.rows * p.batch));
                     ggml_backend_tensor_get(y, r.out.data(), 0, r.out.size() * sizeof(float));
                     r.ok = true;

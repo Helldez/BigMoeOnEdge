@@ -121,6 +121,33 @@ public enum EngineState: String, Sendable {
     case empty, planning, loading, ready, error
 }
 
+/// A load that did not open the model (`last_load` in `GET /api/info`): it failed, with why, or the
+/// engine itself stopped while it ran, which the next start says. `model` is the file name. Kept by
+/// the server until the next load or a dismissal (`POST /api/last-load/dismiss`).
+public struct LastLoad: Equatable, Sendable {
+    public let model: String
+    public let outcome: String
+    public let message: String
+
+    public init?(_ j: JSON) {
+        guard j.object != nil else { return nil }
+        model = j["model"].string(or: "")
+        outcome = j["outcome"].string(or: "")
+        message = j["message"].string(or: "")
+        if model.isEmpty { return nil }
+    }
+
+    public var endedEngine: Bool { outcome == "ended_engine" }
+
+    /// In the words every UI says it with (the web UI's `lastLoadText`).
+    public var text: String {
+        let name = ModelName.title(model).isEmpty ? model : ModelName.title(model)
+        if endedEngine { return Words.t("lastLoad.ended", ["model": name]) }
+        return message.isEmpty ? Words.t("lastLoad.failedPlain", ["model": name])
+            : Words.t("lastLoad.failed", ["model": name, "why": message])
+    }
+}
+
 /// `GET /api/info`, and every `state` event.
 public struct ServerInfo: Equatable, Sendable {
     public let version: String
@@ -134,6 +161,8 @@ public struct ServerInfo: Equatable, Sendable {
     public let cpuThreads: Int
     /// While planning or loading: the seconds since that load began; nil from an older server.
     public let loadElapsedSeconds: Double?
+    /// What came of the last load that did not open the model; nil for none, and from an older server.
+    public let lastLoad: LastLoad?
 
     public init(_ j: JSON) {
         version = j["version"].string(or: "")
@@ -146,6 +175,7 @@ public struct ServerInfo: Equatable, Sendable {
         ramAvailableMiB = j["host"]["ram_available_mib"].int64(or: 0)
         cpuThreads = j["host"]["cpu_threads"].int(or: 0)
         loadElapsedSeconds = j["load_elapsed_s"].double
+        lastLoad = LastLoad(j["last_load"])
     }
 
     public var ready: Bool { state == .ready && model != nil }

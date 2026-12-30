@@ -5,12 +5,12 @@
   // settings to copy, already with the server's address as that device reaches it: nothing on this
   // device can be changed from a server elsewhere.
   import { onMount } from 'svelte';
-  import { COPIED_FEEDBACK_MS, copyText } from '../lib/clipboard';
+  import { copier } from '../lib/clipboard';
   import { href } from '../lib/route';
   import Icon from '../components/Icon.svelte';
   import Network from '../components/settings/Network.svelte';
   import { desktopState } from '../stores/desktop.svelte';
-  import { ApiError } from '../lib/api';
+  import { ApiError, errorText, CODE_LOCAL_ONLY } from '../lib/api';
   import type { ConnectClient, ConnectList, ConnectResult, DisconnectResult, Serving } from '../lib/agent';
   import { agentApi } from '../lib/agentApi';
   import { t } from '../lib/text';
@@ -44,7 +44,7 @@
       list = await agentApi.connections();
       error = '';
     } catch (e) {
-      error = e instanceof ApiError && e.status === 404 ? t('connect.unavailable') : e instanceof Error ? e.message : String(e);
+      error = e instanceof ApiError && e.status === 404 ? t('connect.unavailable') : errorText(e);
     }
   }
   onMount(() => {
@@ -53,15 +53,7 @@
   });
 
   // `key` names the button that says it copied; the text stays selectable on the page if this fails.
-  async function copy(key: string, text: string) {
-    try {
-      await copyText(text);
-      copied = key;
-      setTimeout(() => (copied = copied === key ? '' : copied), COPIED_FEEDBACK_MS);
-    } catch {
-      copied = '';
-    }
-  }
+  const copy = copier((key, state) => (copied = state === 'ok' ? key : ''));
 
   async function act(c: ConnectClient, action: 'connect' | 'update' | 'disconnect') {
     busy = { id: c.id, action };
@@ -71,7 +63,7 @@
       outcome = { ...outcome, [c.id]: o };
       await load();
     } catch (e) {
-      const msg = e instanceof ApiError && e.code === 'local_only' ? t('error.localOnly') : e instanceof Error ? e.message : String(e);
+      const msg = e instanceof ApiError && e.code === CODE_LOCAL_ONLY ? t('error.localOnly') : errorText(e);
       failure = { ...failure, [c.id]: msg };
     } finally {
       busy = null;
@@ -89,7 +81,7 @@
 
 {#snippet startLine(c: ConnectClient)}
   <p class="start small">{t('connect.done.start')} <code>{c.start}</code>
-    <button type="button" class="small" onclick={() => copy(`${c.id}:start`, c.start)}><Icon name={copied === `${c.id}:start` ? 'check' : 'copy'} size={12} />{copied === `${c.id}:start` ? t('action.copied') : t('action.copy')}</button>
+    <button type="button" class="small" onclick={() => copy(c.start, `${c.id}:start`)}><Icon name={copied === `${c.id}:start` ? 'check' : 'copy'} size={12} />{copied === `${c.id}:start` ? t('action.copied') : t('action.copy')}</button>
   </p>
 {/snippet}
 
@@ -97,7 +89,7 @@
   <p class="muted small">{c.how}</p>
   <div class="snippet">
     <pre>{c.snippet}</pre>
-    <button type="button" class="small copy" onclick={() => copy(c.id, c.snippet)}><Icon name={copied === c.id ? 'check' : 'copy'} size={14} />{copied === c.id ? t('action.copied') : t('action.copy')}</button>
+    <button type="button" class="small copy" onclick={() => copy(c.snippet, c.id)}><Icon name={copied === c.id ? 'check' : 'copy'} size={14} />{copied === c.id ? t('action.copied') : t('action.copy')}</button>
   </div>
 {/snippet}
 
@@ -114,7 +106,7 @@
       <div class="url">
         <span class="muted small">{t('serving.base')}</span>
         <code>{serving.base_url}</code>
-        <button type="button" class="small" onclick={() => copy('base', serving!.base_url)}><Icon name={copied === 'base' ? 'check' : 'copy'} size={14} />{copied === 'base' ? t('action.copied') : t('action.copy')}</button>
+        <button type="button" class="small" onclick={() => copy(serving!.base_url, 'base')}><Icon name={copied === 'base' ? 'check' : 'copy'} size={14} />{copied === 'base' ? t('action.copied') : t('action.copy')}</button>
       </div>
       <ul class="apis" aria-label={t('serving.speaks')}>
         {#each serving.apis as a (a.id)}<li><span class="badge">{a.label}</span> <code class="small">{a.path}</code></li>{/each}
@@ -278,7 +270,7 @@
   }
   .server h2 {
     margin: 0;
-    font-size: 1.125rem;
+    font-size: var(--fs-xl);
   }
   .server p {
     margin: 0;
@@ -290,7 +282,7 @@
     gap: var(--s2);
   }
   .url code {
-    font-size: 0.9375rem;
+    font-size: var(--fs-body);
   }
   .apis {
     list-style: none;
@@ -318,7 +310,7 @@
     border-radius: var(--radius);
   }
   .section {
-    font-size: 1rem;
+    font-size: var(--fs-base);
     margin: var(--s5) 0 var(--s3);
   }
   .sub {
@@ -401,7 +393,7 @@
   }
   .client h3 {
     margin: 0;
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
   .client p {
     margin: 0;
@@ -448,7 +440,7 @@
   .snippet pre {
     margin: 0;
     padding-right: 5.5rem;
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     max-height: 14rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

@@ -6,6 +6,8 @@
 // resumes with -C -, follows the Hugging Face redirects, and keeps certificates the OS's business.
 #pragma once
 
+#include "http_fetch.h"
+
 #include "event_bus.h"
 #include "json_util.h"
 #include "model_files.h"
@@ -16,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -30,11 +33,20 @@ struct CatalogFile {
     // before its `.part` becomes the file, so a swapped or corrupted transfer is an error there,
     // not a load failure later.
     std::string sha256;
+    // Not the model's own: a file downloaded beside it (its projector). Without it the model still loads.
+    bool beside = false;
 };
 
 struct CatalogEntry {
     std::string id, title, quant, blurb;
-    std::vector<CatalogFile> files;
+    std::vector<CatalogFile> files; // the model's, then those beside it
+    // How many are the model's.
+    int shards() const {
+        int n = 0;
+        for (const CatalogFile & f : files)
+            n += f.beside ? 0 : 1;
+        return n;
+    }
 };
 
 class ModelLibrary {
@@ -83,17 +95,17 @@ public:
         std::string arch;
         bool streamable = false;
         std::string role;
-        std::string name; // `general.name`, the base model (model_files.h: projector_for)
+        std::string name; // `general.name`, the base model (model_files.h: companion_fits)
     };
     ModelFacts probe(const std::string & path);
 
-    // The projector file that goes with the model at `path`, by the headers of the files in its
-    // folder (model_files.h: projector_for); "" when none does. What a load uses when {mmproj} is
-    // not set by hand, and what the listing shows as the model's `projector`.
-    std::string projector_for(const std::string & path);
-    // The draft model paired with the model at `path`, from the headers of its folder
-    // (model_files.h: drafter_for); "" when none is.
-    std::string drafter_for(const std::string & path);
+    // The file of `kind` a load of the model at `path` uses where the person named `named` ("" none),
+    // from the headers of the two files and of the model's folder (model_files.h: companion_used); ""
+    // when none is. `named` as it is where the model's own header cannot be read.
+    std::string companion_used(CompanionKind kind, const std::string & path, const std::string & named = "");
+    // Every file that fits the model at `path` (model_files.h: companion_fits): its folder's first, then
+    // those of the folders models are listed from. What a form offers.
+    std::vector<ParamFile> companions_of(const std::string & path);
 
     // Add (or replace, by id) an entry the server built, and keep it. "" when kept; otherwise
     // why it was not.
@@ -133,8 +145,7 @@ private:
         std::thread thread;
         std::atomic<bool> cancel{false};
         std::atomic<bool> finished{false};
-        std::mutex proc_m;
-        void * proc = nullptr; // the running curl (subprocess_s*), for cancel
+        TransferStop stop; // the running curl, ended at once by a cancel
     };
 
     void run_download(const CatalogEntry & e, Job & job);
@@ -161,7 +172,25 @@ private:
     // The job of `id` runs: its entry's files are being written. Called with m_ held.
     bool running_locked(const std::string & id) const;
     // Wait `d`, waking early when the job is cancelled. False when it was.
-    bool wait_unless_cancelled(Job & job, std::chrono::seconds d);
+    static bool wait_unless_cancelled(Job & job, std::chrono::milliseconds d);
+    // One job at a time writes a file: held by the job that claimed it, waited for by any other whose
+    // entry names it too. Not held only once the waiting job is cancelled.
+    class FileClaim {
+    public:
+        FileClaim(ModelLibrary & lib, const std::string & name, Job & job);
+        ~FileClaim();
+        FileClaim(const FileClaim &) = delete;
+        FileClaim & operator=(const FileClaim &) = delete;
+        bool held() const { return held_; }
+
+    private:
+        ModelLibrary & lib_;
+        std::string name_;
+        bool held_ = false;
+    };
+    std::set<std::string> writing_; // guarded by m_
+    // The first of `names` a running download writes, "" for none. Called with m_ held.
+    std::string running_file_locked(const std::vector<std::string> & names) const;
 
     // One directory's models, and those of the folders directly inside it (model_files.h:
     // scan_model_files), as /api/models `local` entries, appended to `out`.
@@ -188,6 +217,22 @@ private:
         ModelFacts facts;
     };
     std::map<std::string, FactsCacheEntry> facts_cache_;
+    // A file's header facts, read once per state of the file on disk.
+    GgufHeaderFacts header(const std::string & path);
+    // The other gguf files of the folder of the model at `path`, with their headers.
+    std::vector<CompanionFile> beside(const std::string & path);
+    std::map<std::string, std::pair<FileStamp, GgufHeaderFacts>> headers_;
+    // The file beside the model that its catalog entry downloaded with it, "" without one.
+    std::string downloaded_with(const std::string & path) const;
+    // Whether `file` fits the model at `path`: companion_fits on the headers, and for an adapter that
+    // passes, the weights it changes against the model's (probe_lora_fits), read once per state of both.
+    bool fits(CompanionKind kind, const std::string & path, const std::string & file);
+    struct AdapterCheck {
+        std::vector<FileStamp> model;
+        FileStamp file;
+        bool fits = false;
+    };
+    std::map<std::pair<std::string, std::string>, AdapterCheck> adapter_checks_;
 };
 
 } // namespace bmoe::server

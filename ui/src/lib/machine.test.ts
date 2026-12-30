@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { advisorRow, groupOfKey, hideDominated, machineGroups, outsideWalk, memoryBand, modelSpan, paramsShort, planSteps, sortAdvisor, worstTone, type AdvisorRow } from './machine';
+import {
+  advisorRow,
+  groupOfKey,
+  heldBytes,
+  heldRows,
+  hideDominated,
+  hostPool,
+  machineGroups,
+  machineParts,
+  outsideWalk,
+  memoryBand,
+  modelSpan,
+  paramsShort,
+  sortAdvisor,
+  type AdvisorRow,
+} from './machine';
 import type { ParamSpec, PlanAvailable, PlanDecision } from './types';
 
 const GiB = 1024 ** 3;
@@ -41,6 +56,28 @@ describe('memoryBand', () => {
   });
 });
 
+describe('the host pool', () => {
+  it('is the pool named host, else the first, and holds its rows outside a turn', () => {
+    expect(hostPool(plan())?.name).toBe('host');
+    const unnamed = plan({ memory: { pools: [{ ...plan().memory!.pools![0], name: 'ram' }] } as PlanAvailable['memory'] });
+    expect(hostPool(unnamed)?.name).toBe('ram');
+    expect(heldRows(plan()).map((r) => r.name)).toEqual(['dense', 'expert cache', 'kv']);
+    expect(heldBytes(plan())).toBe(7 * GiB);
+  });
+});
+
+describe('machineParts', () => {
+  it('lists the storage, the memory and the devices, or only the used ones', () => {
+    const devices = [
+      { name: 'CPU', cpu: true, status: 'used' },
+      { name: 'GPU0', cpu: false, status: 'unused' },
+    ] as unknown as PlanAvailable['devices'];
+    expect(machineParts(plan({ devices })).map((p) => p.key)).toEqual(['storage', 'memory', 'CPU', 'GPU0']);
+    expect(machineParts(plan({ devices }), 'used').map((p) => p.role)).toEqual(['storage', 'memory', 'compute']);
+    expect(machineParts(plan({ devices, host: undefined })).map((p) => p.key)).toEqual(['CPU', 'GPU0']);
+  });
+});
+
 describe('modelSpan', () => {
   it('splits a streamed model into what memory keeps and what storage serves', () => {
     expect(modelSpan(plan())).toEqual({ inMemory: 6 * GiB, onStorage: 14 * GiB, file: 20 * GiB, scale: 16 * GiB });
@@ -50,25 +87,11 @@ describe('modelSpan', () => {
   });
 });
 
-describe('planSteps', () => {
-  const spec = (key: string, level: string, extra: Partial<ParamSpec> = {}) => ({ key, level, ...extra }) as ParamSpec;
-  const dec = (knob: string, group: string, source = 'derived') => ({ knob, group, source }) as PlanDecision;
-  it('keeps parameters only, splits by level, marks the person’s own', () => {
-    const { main, more } = planSteps(
-      [dec('a', 'set'), dec('b', 'kept', 'operator'), dec('c', 'set'), dec('note', 'notes'), dec('unknown', 'set'), dec('a', 'set')],
-      [spec('a', 'basic'), spec('b', 'advanced'), spec('c', 'expert'), spec('note', 'basic')],
-      new Set(),
-    );
-    expect(main.map((s) => [s.spec.key, s.yours])).toEqual([['a', false], ['b', true]]);
-    expect(more.map((s) => s.spec.key)).toEqual(['c']);
-  });
-});
-
 describe('machineGroups', () => {
   const row = (key: string, group: string, extra: Partial<ParamSpec> = {}) =>
     ({ key, group, group_label: group.toUpperCase(), group_place: 'machine', group_part: 'compute', level: 'advanced', type: 'int', ...extra }) as ParamSpec;
   const dec = (knob: string) => ({ knob, group: 'set', source: 'derived' }) as PlanDecision;
-  it('walks the machine groups in order: decisions first, then form rows, then the deeper ones', () => {
+  it('walks the machine groups in order, rows in table order, the deeper ones apart, whoever set them', () => {
     const params = [
       row('think', 'generation', { group_place: 'answer' }),
       row('cache', 'cache', { group_order: 6, form: true }),
@@ -77,22 +100,21 @@ describe('machineGroups', () => {
       row('lanes', 'devices', { group_order: 2, level: 'experimental' }),
       row('model', 'model', { group_read_only: true }),
     ];
-    const g = machineGroups([dec('devices'), dec('think')], params, new Set(['lanes']));
+    const g = machineGroups({ decisions: [dec('devices'), dec('think')] }, params, new Set(['lanes']));
     expect(g.map((x) => x.group)).toEqual(['devices', 'cache']);
-    expect(g[0].steps.map((s) => s.spec.key)).toEqual(['devices']);
-    expect(g[0].rows.map((p) => p.key)).toEqual(['threads', 'lanes']);
+    expect(g[0].rows.map((p) => p.key)).toEqual(['threads', 'devices']);
+    expect(g[0].more.map((p) => p.key)).toEqual(['lanes']);
     expect(g[0].yours).toBe(1);
     expect(g[1].rows.map((p) => p.key)).toEqual(['cache']);
     expect(groupOfKey(g, 'cache')).toBe(1);
     expect(groupOfKey(g, 'think')).toBe(-1);
-    expect(outsideWalk([dec('devices'), dec('think')], params, new Set(['lanes']), g).map((s) => s.spec.key)).toEqual(['think']);
+    expect(outsideWalk([dec('devices'), dec('think')], params).map((p) => p.key)).toEqual(['think']);
   });
-});
-
-describe('worstTone', () => {
-  it('picks the worst', () => {
-    expect(worstTone([{ tone: 'ok' }, { tone: 'err' }, { tone: 'warn' }] as never)).toBe('err');
-    expect(worstTone([])).toBe('');
+  it('shows every row the server says the plan settled, whatever its level', () => {
+    const params = [row('threads', 'devices', { form: true }), row('lanes', 'devices', { level: 'experimental' }), row('deep', 'devices', { level: 'debug' })];
+    const g = machineGroups({ decisions: [], settled: ['lanes'] }, params, new Set());
+    expect(g[0].rows.map((p) => p.key)).toEqual(['threads', 'lanes']);
+    expect(g[0].more.map((p) => p.key)).toEqual(['deep']);
   });
 });
 

@@ -25,6 +25,15 @@ bisogno. Funziona sull'hardware che hai già, da un telefono a una GPU da data c
 integrata, una NPU, o una o più schede grafiche di qualsiasi produttore, su Android, iOS, macOS, Windows e
 Linux. È costruito su llama.cpp.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/how-it-works-dark.gif">
+    <img src="docs/assets/screens/how-it-works-light.gif" width="800" alt="Un disegno muto in quattro scene. Un modello da 36 GB e 16 GB di memoria: gli esperti più usati restano in memoria, il resto si legge dal disco. Il piano per un portatile da 16 GB: disco, memoria, GPU per il prompt, CPU per la risposta, 20 token al secondo. Lo stesso piano su un telefono, un PC con una scheda e più schede. Qualsiasi modello MoE, qualsiasi quantizzazione, su Android, iPhone, Mac, Windows e Linux.">
+  </picture>
+</p>
+
+<p align="center">▶ <a href="https://helldez.github.io/BigMoeOnEdge/#video">Guarda il video completo, con la voce (in inglese)</a> (2:50)</p>
+
 <table align="center">
 <tr>
 <td align="center" width="25%" valign="middle">

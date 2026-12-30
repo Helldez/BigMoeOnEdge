@@ -3,7 +3,7 @@
   // editable and sent again from there; the model's as sanitised Markdown with its reasoning folded
   // above and the turn's figures under; a notice as a line that says why something did not happen.
   import Icon from '../Icon.svelte';
-  import { COPIED_FEEDBACK_MS, copyText } from '../../lib/clipboard';
+  import { copier } from '../../lib/clipboard';
   import Markdown from './Markdown.svelte';
   import TurnFigures from './TurnFigures.svelte';
   import type { AssistantItem, NoticeItem, UserItem } from '../../lib/agent';
@@ -15,16 +15,7 @@
   let editing = $state(false);
   let draft = $state('');
   let copied = $state(false);
-
-  async function copy(text: string) {
-    try {
-      await copyText(text);
-      copied = true;
-      setTimeout(() => (copied = false), COPIED_FEEDBACK_MS);
-    } catch {
-      copied = false;
-    }
-  }
+  const copy = copier((_, state) => (copied = state === 'ok'));
   function startEdit(text: string) {
     draft = text;
     editing = true;
@@ -77,7 +68,7 @@
     {/if}
   </article>
 {:else if item.kind === 'assistant'}
-  <article class="assistant" aria-label={t('message.assistant')} aria-busy={item.streaming ? 'true' : undefined}>
+  <article class="assistant on-mat" aria-label={t('message.assistant')} aria-busy={item.streaming ? 'true' : undefined}>
     {#if item.reasoning}
       <details class="thinking" open={item.streaming && !item.text}>
         <summary><Icon name="brain" size={15} />{item.streaming && !item.text ? t('message.thinking.live') : t('message.thinking')}</summary>
@@ -86,8 +77,6 @@
     {/if}
     {#if item.text}
       <div class="answer" class:writing={item.streaming}><Markdown text={item.text} /></div>
-    {:else if item.streaming && !item.reasoning}
-      <p class="muted waiting"><span class="skeleton bar"></span>{t('message.reading')}</p>
     {/if}
     {#if !item.streaming && item.text && agent.metrics[item.id]}
       <!-- How it ran: closed, only the way in; the figures are behind it, never under the answer. -->
@@ -188,18 +177,8 @@
     background: var(--series-3);
     box-shadow: 0 0 0 1px var(--shadow);
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .writing :global(.md > :last-child)::after {
-      animation: tick 1s steps(2, jump-none) infinite;
-    }
-    @keyframes tick {
-      from {
-        opacity: 1;
-      }
-      to {
-        opacity: 0.25;
-      }
-    }
+  .writing :global(.md > :last-child)::after {
+    animation: tick 1s steps(2, jump-none) infinite;
   }
   .thinking {
     margin-bottom: var(--s3);
@@ -208,7 +187,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--s1);
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     color: var(--muted);
     font-weight: 550;
     list-style: none;
@@ -219,18 +198,7 @@
   .reasoning {
     margin-top: var(--s2);
     color: var(--muted);
-    font-size: 0.9rem;
-  }
-  .waiting {
-    display: flex;
-    align-items: center;
-    gap: var(--s2);
-    margin: 0;
-  }
-  .bar {
-    width: 3rem;
-    height: 0.5rem;
-    min-height: 0.5rem;
+    font-size: var(--fs-md);
   }
   /* The answer's actions and figures: one quiet line of small words under it, nothing boxed. */
   .foot {
@@ -243,7 +211,7 @@
   .foot button {
     color: var(--muted);
     font-weight: 500;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .notice {
     display: flex;
@@ -253,7 +221,7 @@
     padding: var(--s2) var(--s3);
     border-radius: var(--radius);
     background: var(--surface-2);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .notice.warn {
     background: var(--warn-tint);

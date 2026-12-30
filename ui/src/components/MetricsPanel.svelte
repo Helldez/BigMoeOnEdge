@@ -4,7 +4,7 @@
   // `token` and `done` events; a dash is "not measured yet", never a zero.
   import DoneSummary from './DoneSummary.svelte';
   import Sparkline from './Sparkline.svelte';
-  import { formatMib, formatNum, formatPct } from '../lib/format';
+  import { formatMib, formatNum, formatPct, gbPerSec } from '../lib/format';
   import { speedCheck } from '../lib/plan';
   import { timeShares } from '../lib/turnMetrics';
   import { server } from '../stores/server.svelte';
@@ -31,13 +31,13 @@
 <div class="tiles">
   <section class="card tile" aria-labelledby="tile-speed">
     <h2 id="tile-speed">{t('metrics.speed')}</h2>
-    <p class="value figure">{formatNum(m.tokS, 1)} <small>tok/s</small></p>
+    <p class="value figure">{formatNum(m.tokS, 1)} <small>{t('unit.tokPerSec')}</small></p>
     <Sparkline values={m.tokHistory} label={t('metrics.speed.history')} />
     <p class="note muted">{done ? t('metrics.speed.avg', { rate: formatNum(done.tok_s, 1) }) : t('metrics.waiting')}</p>
   </section>
   <section class="card tile" aria-labelledby="tile-disk">
     <h2 id="tile-disk">{t('metrics.disk')}</h2>
-    <p class="value figure">{formatNum(m.readMibS, 0)} <small>MiB/s</small></p>
+    <p class="value figure">{formatNum(m.readMibS === null ? null : gbPerSec(m.readMibS), 2)} <small>{t('unit.gbPerSec')}</small></p>
     <Sparkline values={m.readHistory} label={t('metrics.disk.history')} />
     <p class="note muted">{m.flashWait === null ? t('metrics.waiting') : t('metrics.disk.wait', { pct: formatPct(m.flashWait) })}</p>
   </section>
@@ -55,6 +55,10 @@
     <p class="note muted">{last && last.cache_budget_mib > 0 ? t('metrics.cache.budget', { size: formatMib(last.cache_budget_mib) }) : t('metrics.waiting')}</p>
   </section>
 </div>
+<!-- Only where the platform reports the processor's sensors; a hot processor slows itself down. -->
+{#if last?.cpu_temp_c !== undefined && last.cpu_temp_c > 0}
+  <p class="note muted temp figure">{t('metrics.cpuTemp', { temp: formatNum(last.cpu_temp_c, 1) })}</p>
+{/if}
 
 {/if}
 
@@ -94,14 +98,14 @@
 <style>
   .empty h2 {
     margin: 0 0 var(--s1);
-    font-size: 1rem;
+    font-size: var(--fs-base);
   }
   .empty p {
     margin: 0;
   }
   .meaning {
     margin-top: var(--s3);
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
   }
   .meaning dl {
     display: grid;
@@ -130,27 +134,30 @@
   .tile h2,
   .block h2 {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--muted);
   }
   .value {
     margin: 0;
-    font-size: 1.75rem;
+    font-size: var(--fs-3xl);
     font-weight: 600;
     letter-spacing: -0.02em;
   }
   .value small {
-    font-size: 0.875rem;
+    font-size: var(--fs-md);
     color: var(--muted);
     font-weight: 500;
   }
   .note {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   meter {
     width: 100%;
+  }
+  .temp {
+    margin: calc(-1 * var(--s1)) 0 var(--s3);
   }
   .block {
     margin-bottom: var(--s3);
@@ -191,7 +198,7 @@
     flex-wrap: wrap;
     padding: 0;
     margin: var(--s3) 0 0;
-    font-size: 0.8125rem;
+    font-size: var(--fs-sm);
   }
   .legend li {
     display: flex;

@@ -81,7 +81,8 @@ object ItemReducer {
     }
 
     /** The body of `POST /api/conversations/<id>/messages`: [text], with [images] (data URLs) when there are any. */
-    fun messageBody(text: String, images: List<String> = emptyList()): JSONObject = withImages(JSONObject().put("text", text), images)
+    fun messageBody(text: String, images: List<String> = emptyList(), think: Boolean? = null): JSONObject =
+        withImages(JSONObject().put("text", text), images).also { if (think != null) it.put("think", think) }
 
     /** The body of `POST /api/conversations/<id>/edit`: the message [itemId] replaced by [text] and [images]. */
     fun editBody(itemId: String, text: String, images: List<String> = emptyList()): JSONObject =

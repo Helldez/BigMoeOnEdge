@@ -1,7 +1,12 @@
 #include "device_answer.h"
 
+#include "context_close.h"
 #include "knob_trial.h"
 #include "prefill_support.h"
+#include "../util/clock.h"
+#include "../util/stats.h"
+
+#include "common.h"
 
 #include <algorithm>
 #include <chrono>
@@ -9,6 +14,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace bmoe::detail {
 
@@ -21,10 +27,6 @@ constexpr const char * k_probe_text =
     "By noon the square is full, the church bell rings twelve times, and the cafes put their chairs "
     "out in the sun. In the afternoon the farmers drive home, the stalls are folded away, and the town "
     "becomes quiet again until the evening, when the lights come on along the water.";
-
-double since(std::chrono::steady_clock::time_point t0) {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-}
 
 // Decode `probe` on `c` from an empty memory as the pieces `widths` name, in order, and copy out the
 // rows compared: of each piece `rows_of(width)` positions spread over it, its last included. False
@@ -84,13 +86,12 @@ double time_tokens(llama_context * c, const std::vector<llama_token> & probe) {
         const auto t0 = std::chrono::steady_clock::now();
         ok = llama_decode(c, b) == 0;
         llama_synchronize(c);
-        if (ok) step.push_back(since(t0));
+        if (ok) step.push_back(clock::seconds_since(t0));
     }
     llama_batch_free(b);
     llama_memory_clear(llama_get_memory(c), true);
     if (!ok || step.empty()) return 0.0;
-    std::nth_element(step.begin(), step.begin() + (std::ptrdiff_t)(step.size() / 2), step.end());
-    return step[step.size() / 2];
+    return stats::upper_median(std::move(step));
 }
 
 // The seconds `c` takes to compute one graph `width` tokens of `probe` wide from an empty memory, as a
@@ -108,7 +109,7 @@ double time_prompt(llama_context * c, const std::vector<llama_token> & probe, in
     const auto t0 = std::chrono::steady_clock::now();
     const bool ok = llama_decode(c, b) == 0;
     llama_synchronize(c);
-    const double s = since(t0);
+    const double s = clock::seconds_since(t0);
     llama_batch_free(b);
     llama_memory_clear(llama_get_memory(c), true);
     return ok ? s : 0.0;
@@ -190,16 +191,9 @@ bool prompt_ranking_settled(double previous, double ratio, double margin) {
 }
 
 std::vector<llama_token> answer_probe_tokens(const llama_vocab * vocab, int want) {
-    // Sized as llama.cpp's own common_tokenize sizes it: a guess, and once more at the size a
-    // buffer too small is told it needs (returned negated).
-    const int text_len = (int) std::strlen(k_probe_text);
-    std::vector<llama_token> toks((size_t) text_len + 2);
-    int nt = llama_tokenize(vocab, k_probe_text, text_len, toks.data(), (int) toks.size(), /*add_special*/ true,
-                            /*parse_special*/ false);
-    if (nt < 0 && nt != std::numeric_limits<int32_t>::min()) { // INT32_MIN: the count overflowed
-        toks.resize((size_t) -nt);
-        nt = llama_tokenize(vocab, k_probe_text, text_len, toks.data(), (int) toks.size(), true, false);
-    }
+    const std::vector<llama_token> toks = common_tokenize(vocab, k_probe_text, /*add_special*/ true,
+                                                          /*parse_special*/ false);
+    const int nt = (int) toks.size();
     if (nt <= 1 || want < 1) return {};
     // Repeat the text (without its leading special token) until the probe is as wide as asked.
     const int body = toks[0] == llama_vocab_bos(vocab) ? 1 : 0;
@@ -226,8 +220,12 @@ std::vector<int> answer_piece_widths(int n_ctx, int n_batch) {
     return widths;
 }
 
-AnswerReference held_answer_reference(
-    std::function<llama_model *()> load_model, ggml_type type_k, ggml_type type_v, int n_threads, int n_threads_batch) {
+AnswerReference held_answer_reference(std::function<llama_model *()> load_model,
+                                      std::function<void(llama_context *)> on_context,
+                                      ggml_type type_k,
+                                      ggml_type type_v,
+                                      int n_threads,
+                                      int n_threads_batch) {
     struct Held {
         std::function<llama_model *()> load;
         llama_model * model = nullptr;
@@ -236,9 +234,9 @@ AnswerReference held_answer_reference(
     auto h = std::make_shared<Held>();
     h->load = std::move(load_model);
     AnswerReference ref;
-    ref.open = [h, type_k, type_v, n_threads, n_threads_batch](int n_ctx, int width) -> llama_context * {
+    ref.open = [h, on_context, type_k, type_v, n_threads, n_threads_batch](int n_ctx, int width) -> llama_context * {
         if (h->ctx && (int) llama_n_ctx(h->ctx) >= n_ctx && (int) llama_n_ubatch(h->ctx) >= width) return h->ctx;
-        if (h->ctx) llama_free(h->ctx);
+        close_contexts({h->ctx});
         h->ctx = nullptr;
         if (!h->model) h->model = h->load ? h->load() : nullptr;
         if (!h->model) return nullptr;
@@ -253,10 +251,11 @@ AnswerReference held_answer_reference(
         cp.n_outputs_max = (uint32_t) k_answer_rows;
         h->ctx = llama_init_from_model(h->model, cp);
         if (h->ctx) llama_set_n_threads(h->ctx, n_threads, n_threads_batch);
+        if (h->ctx && on_context) on_context(h->ctx);
         return h->ctx;
     };
     ref.close = [h] {
-        if (h->ctx) llama_free(h->ctx);
+        close_contexts({h->ctx});
         if (h->model) llama_model_free(h->model);
         h->ctx = nullptr;
         h->model = nullptr;
@@ -298,7 +297,7 @@ DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, 
     std::vector<float> dev_rows, host_rows;
     auto t0 = std::chrono::steady_clock::now();
     const bool dev_ok = decode_probe(placed, probe, widths, n_vocab, dev_rows);
-    a.device_s = since(t0);
+    a.device_s = clock::seconds_since(t0);
     if (!dev_ok) {
         a.unchecked = "the sequence could not be decoded on the device";
         return a;
@@ -312,7 +311,7 @@ DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, 
     llama_context * hc = ref.open(std::max(ref_ctx, ref.open_widest_first ? prompt_widest : 0), open_width);
     bool host_ok = hc != nullptr;
     if (hc) host_ok = decode_probe(hc, probe, widths, n_vocab, host_rows);
-    a.host_s = since(t0);
+    a.host_s = clock::seconds_since(t0);
     if (!host_ok || host_rows.size() != dev_rows.size()) {
         if (ref.close) ref.close();
         a.reference_failed = true;
@@ -329,6 +328,13 @@ DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, 
     }
     // dt:open.answer.verdict
     a.verdict = a.agreement.matches() ? DeviceAnswer::Verdict::Confirmed : DeviceAnswer::Verdict::Differs;
+    // A device lost on the last piece leaves rows nobody computed, and its next graph is what fails: a word
+    // kept against a device is about its answers, not about one it was lost under.
+    // dt:open.answer.lost
+    if (a.verdict == DeviceAnswer::Verdict::Differs && !decode_probe(placed, probe, widths, n_vocab, dev_rows)) {
+        a.verdict = DeviceAnswer::Verdict::Unchecked;
+        a.unchecked = "the device failed while the sequence was decoded on it";
+    }
     // Timed once the answers matched, while the reference is still open: a device that does not
     // compute the model is not a side, and its speed is nobody's question. The cores first, so the
     // device's turn is the one nearer the moment the session starts serving from it.

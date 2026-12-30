@@ -2,7 +2,7 @@
 // screen that shows it (the first run's pick, the Models screen's advisor): the header check, the
 // fit and, once this machine has been measured, the speed the plan would price it at. Asked a few at
 // a time, so a catalog of twenty does not open twenty range requests at once.
-import { api } from '../lib/api';
+import { api, errorText } from '../lib/api';
 import type { CheckState } from '../lib/modelCheck';
 import type { DiscoverResponse } from '../lib/types';
 
@@ -56,7 +56,7 @@ class AdvisorStore {
       .catch((e) => {
         // Asked again on the next warm: one failed listing does not settle the page life.
         this.warmed = false;
-        this.warmError = e instanceof Error ? e.message : String(e);
+        this.warmError = errorText(e);
       })
       .finally(() => this.discover());
   }
@@ -98,7 +98,7 @@ class AdvisorStore {
         (check) => land({ state: 'done', check }),
         (e) => {
           // A recheck that failed keeps the answer it had; a first check says it failed.
-          if (!again) land({ state: 'failed', why: e instanceof Error ? e.message : String(e) });
+          if (!again) land({ state: 'failed', why: errorText(e) });
         },
       ).finally(() => {
         this.running--;

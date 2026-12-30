@@ -18,7 +18,7 @@
 // the HTTP library's peek, which sees an end of stream or an error), and then sends the keep-alive
 // at once. A client that is gone resets it, and the next look's write fails. A client that only
 // closed its sending side, its request sent (a half-close), reads at the same end of stream: it
-// takes the frames as any keep-alive, and after kProbes of them went through the thread stops
+// takes the frames as any keep-alive, and after k_probes of them went through the thread stops
 // asking, so its turn runs on. The flag is this turn's alone, read only while this request's own
 // turn runs, so a client that leaves never stops another's.
 #pragma once
@@ -43,7 +43,7 @@ public:
 
     // Keep-alives sent on a connection that reads closed before the thread stops asking: a client
     // that is gone resets the first, so the second fails.
-    static constexpr int kProbes = 2;
+    static constexpr int k_probes = 2;
 
     StreamKeepalive(Write write,
                     std::string keepalive,
@@ -93,7 +93,7 @@ private:
         std::unique_lock<std::mutex> g(m_);
         auto next_look = last_ + look_;
         while (!stopping_ && alive()) {
-            const bool looking = closed_ && probes_ < kProbes;
+            const bool looking = closed_ && probes_ < k_probes;
             // A write since the wait began moves the deadline: the wake re-reads it.
             const auto due = looking ? std::min(last_ + interval_, next_look) : last_ + interval_;
             if (cv_.wait_until(g, due, [this] { return stopping_; })) break;

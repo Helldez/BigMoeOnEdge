@@ -31,8 +31,9 @@ object AppPrefs {
     fun setPort(ctx: Context, port: Int) = prefs(ctx).edit().putInt("port", port).apply()
 
     /**
-     * The key clients send as a bearer token when the server is shared. Generated once per install,
-     * random, and shown in Settings; a new one is one tap away. Never sent anywhere by the app.
+     * The key clients send as a bearer token, shared on the network or bound to loopback alone.
+     * Generated once per install, random, and shown in Settings; a new one is one tap away. Never
+     * sent anywhere by the app.
      */
     fun apiKey(ctx: Context): String {
         prefs(ctx).getString("api_key", null)?.let { return it }
@@ -46,13 +47,6 @@ object AppPrefs {
         prefs(ctx).edit().putString("api_key", key).apply()
         return key
     }
-
-    /**
-     * Write one per-token CSV per loaded session and offer the Metrics screen (from Settings). Off
-     * until asked for: a chat app records nothing by default, and the screen is a measuring tool.
-     */
-    fun metricsCsv(ctx: Context): Boolean = prefs(ctx).getBoolean("metrics_csv", false)
-    fun setMetricsCsv(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("metrics_csv", on).apply()
 
     /** The theme that follows the system: [SystemLightPalette] by day, [SystemDarkPalette] by night. */
     const val SYSTEM_THEME = "system"

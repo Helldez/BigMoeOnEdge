@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.bigmoeonedge.app.chat.Chat
-import io.bigmoeonedge.app.chat.Words
+import io.bigmoeonedge.app.text.Words
 import io.bigmoeonedge.app.data.AppPrefs
 import io.bigmoeonedge.app.data.ModelDownloader
 import io.bigmoeonedge.app.data.downloadSummary
@@ -32,12 +32,14 @@ import kotlinx.coroutines.launch
  * system denies it the network), the app's running downloads leading to Models, and, for a loaded
  * model whose context is below what a client of the server sends, while it serves the network, a
  * second line saying so with the setting that raises it (all of it the server's: `model.ctx_advice`),
- * until it is dismissed for that model and context. A model ready shows nothing, and so does one
- * writing an answer the screen shows: it is not a strip over the screen (the web UI's notices, one
- * rule on every UI). An answer the screen does not show (a network client's, or the open
+ * until it is dismissed for that model and context. A model ready is named with Unload, the model in
+ * use one tap away from any screen as the web UI's model card has it; one writing an answer the screen
+ * shows says nothing. An answer the screen does not show (a network client's, or the open
  * conversation's while another screen is up) is said with Stop, the only way to end it from there.
  * A measurement or a load under way has Stop too ([Engine.stopLoad]), and what Stop ended is said
- * here, not as an error, until it is dismissed or the next one starts.
+ * here, not as an error, until it is dismissed or the next one starts. A load that did not open the
+ * model (it failed, or the engine stopped while it ran: [ServerInfo.lastLoad], kept by the server
+ * across restarts) is said with Dismiss until the next load.
  * `onChat`: the chat screen is the one up, where the composer has the open conversation's Stop.
  */
 @Composable
@@ -54,30 +56,33 @@ fun EngineStatusLine(onChat: Boolean, onOpenModels: () -> Unit, onOpenSetting: (
     val catalog = engine.models?.catalog.orEmpty()
     val downloads = remember(live, catalog) { downloadSummary(runningTransfers(catalog, live) { ModelDownloader.entryProgress(context, it, live) }) }
 
-    val toSettings = "Allow" to { openAppSettings(context) }
-    val toModels = "Choose one" to onOpenModels
-    val stop = (if (engine.stopping) Words.STOPPING else Words.STOP) to { if (!engine.stopping) Engine.stopLoad() }
+    val toSettings = Words.t("network.allow") to { openAppSettings(context) }
+    val toModels = Words.t("plan.chooseModel") to onOpenModels
+    val stop = (if (engine.stopping) Words.t("status.stopping") else Words.t("status.stop")) to { if (!engine.stopping) Engine.stopLoad() }
     // A measurement asked for on Machine, with a model loaded or not: it loads nothing after.
     val measuringOnly = engine.measuring && info?.state != "loading"
     val (text, action) = when {
         !engine.serverUp && engine.networkDenied -> engine.serverError.orEmpty() to toSettings
-        !engine.serverUp -> (engine.serverError?.lineSequence()?.firstOrNull()?.take(120) ?: Words.UNREACHABLE) to null
-        info == null -> Words.CONNECTING to null
-        measuringOnly -> Words.MEASURING_PLAN to stop
-        info.state == "planning" -> Words.MEASURING to stop
-        info.state == "loading" -> Words.LOADING to stop
-        info.state == "error" -> "Engine error: ${info.error.take(120)}" to toModels.copy(first = "Models")
+        !engine.serverUp -> (engine.serverError?.lineSequence()?.firstOrNull()?.take(120) ?: Words.t("buddy.unreachable")) to null
+        info == null -> Words.t("buddy.waking") to null
+        measuringOnly -> Words.t("status.measuring.long") to stop
+        info.state == "planning" -> Words.t("buddy.measuring") to stop
+        info.state == "loading" -> Words.t("buddy.loading") to stop
+        info.lastLoad != null -> info.lastLoad.text() to (Words.t("action.dismiss") to { Engine.dismissLastLoad() })
+        info.state == "error" -> "${Words.t("status.error")}: ${info.error.take(120)}" to toModels.copy(first = Words.t("nav.models"))
         engine.stopped.isNotEmpty() ->
-            (if (engine.stopped == EngineUi.STOPPED_MEASURE) Words.MEASURE_STOPPED else Words.LOAD_STOPPED) to ("OK" to { Engine.dismissStopped() })
-        info.model == null -> Words.NO_MODEL to toModels
+            (if (engine.stopped == EngineUi.STOPPED_MEASURE) Words.t("status.stopped.measure") else Words.t("status.stopped.load")) to (Words.t("action.dismiss") to { Engine.dismissStopped() })
+        info.model == null -> Words.t("buddy.noModel") to toModels
         info.generating && !(onChat && (chat.running || chat.sending)) ->
-            Words.WRITING_UNSEEN to ("Stop" to { scope.launch { Engine.cancel() }; Unit })
+            Words.t("status.generating") to (Words.t("status.stop") to { scope.launch { Engine.cancel() }; Unit })
+        info.ready && !info.generating ->
+            Words.t("status.loadedModel", "model" to info.model?.label.orEmpty()) to (Words.t("models.unload") to { scope.launch { Engine.unload() }; Unit })
         else -> null to null
     }
     if (text != null || downloads != null) Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             // The denial is the one status a person must read whole to act on: it may wrap.
-            Text(text.orEmpty(), fontSize = 12.sp, maxLines = if (engine.networkDenied || engine.stopped.isNotEmpty()) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(text.orEmpty(), fontSize = 12.sp, maxLines = if (engine.networkDenied || engine.stopped.isNotEmpty() || info?.lastLoad != null) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (downloads != null) {
                 TextButton(shape = Corner, onClick = onOpenModels, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(downloads.text, fontSize = 12.sp) }
             }
@@ -91,12 +96,12 @@ fun EngineStatusLine(onChat: Boolean, onOpenModels: () -> Unit, onOpenSetting: (
             Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(ctx.text(), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 TextButton(shape = Corner, onClick = { onOpenSetting(ctx.key) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text("Raise ${ctx.label}", fontSize = 12.sp)
+                    Text(Words.t("context.raise", "label" to ctx.label), fontSize = 12.sp)
                 }
                 IconButton(onClick = {
                     AppPrefs.setCtxWarningDismissed(context, ctx.dismissKey)
                     dismissed = ctx.dismissKey
-                }) { Icon(Icons.Filled.Close, contentDescription = "Dismiss the context warning") }
+                }) { Icon(Icons.Filled.Close, contentDescription = Words.t("context.dismiss")) }
             }
         }
     }

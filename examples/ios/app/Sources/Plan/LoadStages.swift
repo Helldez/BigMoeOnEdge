@@ -25,7 +25,7 @@ struct LoadStages: View {
                 TimelineView(.periodic(from: base.at, by: 1)) { t in
                     HStack(spacing: 12) {
                         ProgressView().tint(Palette.accent)
-                        Text((planning ? "Measuring this device, then loading" : "Loading the model")
+                        Text((planning ? Words.t("status.planning") : Words.t("status.loading"))
                             + ", \(max(0, Int(base.elapsed + t.date.timeIntervalSince(base.at)))) s")
                             .font(.ui(15)).foregroundStyle(Palette.text).monospacedDigit()
                     }
