@@ -114,6 +114,7 @@ add_library(bmoe_server_core STATIC
     atomic_file.cpp
     provider_protocol.cpp
     config_edit.cpp
+    config_format_flow.cpp
     config_format_json.cpp
     config_format_toml.cpp
     config_format_yaml.cpp
