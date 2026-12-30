@@ -1309,8 +1309,9 @@ flowchart TD
 - It runs when some layer stays on the host. The fitter is asked at each halving of the width, down to
   `max(512, image floor)`, and each placement is priced on the request mix (`dense_split_seconds`): the
   host's layers copied to the card once a pass of the prompt, and every weight read once a decoded token.
-- A narrower width faster than the best so far by 10% → re-plan there, with `ubatch` Derived.
-- None is, or a rate was not measured → the wide graph, as placed first.
+- The widest width no other beats by 10% is taken: a narrower one → re-plan there, with `ubatch`
+  Derived.
+- The probed width is, or a rate was not measured → the wide graph, as placed first.
 
 #### `plan.layout.whole` — Narrow the graph until the whole model fits the device
 - parent: —

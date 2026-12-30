@@ -1420,6 +1420,11 @@ int main() {
                   "dense split, nearly fits: narrower, with the layers placed at that width",
                   std::to_string(near_plan.config.n_ubatch) + ", " + std::to_string(near_plan.config.n_gpu_layers) +
                       (w ? ": " + w->reason : ", no decision"));
+            // One more layer at each halving below 2048 is within the margin: the widest of those is taken.
+            const Plan level =
+                planned(48, 7, {{8192, 10}, {4096, 22}, {2048, 40}, {1024, 41}, {512, 42}}, PlanRequest{}, card);
+            check(level.config.n_ubatch == 2048, "dense split, widths about as fast: the widest of them",
+                  std::to_string(level.config.n_ubatch));
             const Plan far_plan = planned(80, 40, far, PlanRequest{}, card);
             check(far_plan.config.n_gpu_layers == 2 && !find(far_plan, "ubatch"),
                   "dense split, far larger than the card: the wide graph stands",

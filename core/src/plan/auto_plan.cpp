@@ -118,10 +118,11 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
         }
     }
     // A dense model the cards hold a part of: the graph's buffers there take the room of whole blocks, so
-    // the fitter is asked at each halving of the width, and the width taken is the one a request takes
-    // least time on (dense_split_seconds). A narrower one has to win by the margin every side does, so a
-    // model far larger than the card, which wins a block or two and copies the rest once more for each
-    // pass, keeps the wide graph. Measured on an 8 GB card behind PCIe 3 x8 with a 12B model at a 131072
+    // the fitter is asked at each halving of the width and each is priced on a request
+    // (dense_split_seconds). Taken is the widest one no other beats by the margin every side has to win
+    // by: of widths a request takes about as long on, the widest reads a long prompt soonest. A model far
+    // larger than the card, which wins a block or two and copies the rest once more for each pass, keeps
+    // the wide graph. Measured on an 8 GB card behind PCIe 3 x8 with a 12B model at a 131072
     // context: 8192 tokens wide placed 10 of 48 layers, read a 23.9k-token prompt in 28.7 s and decoded at
     // 2.2 tok/s; 1024 placed 32, 27.4 s and 7.1 tok/s.
     // dt:plan.layout.dense
@@ -131,16 +132,22 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
         const plan_rules::RequestMix mix = plan_rules::request_mix(model.knobs, pol, 0);
         const uint32_t floor_w = std::max(pol.ubatch_min, (uint32_t) cfg.graph_width_floor());
         const double wide_s = plan_rules::dense_split_seconds(placement, hw, model, mix);
-        const Placement * best = &placement;
-        double best_s = wide_s;
+        std::vector<std::pair<const Placement *, double>> asked = {{&placement, wide_s}}; // widest first
+        double least_s = wide_s;
         for (uint32_t w = placement.compute_width / 2; wide_s > 0.0 && w >= floor_w; w /= 2) {
             const Placement & at = fitted_at(facts, cfg, model, w, "auto-probe-dense");
             if (!at.fitted) break;
-            const double at_s = plan_rules::dense_split_seconds(at, hw, model, mix);
-            if (!challenger_wins(SideCost{best_s}, SideCost{at_s}, (double) pol.min_backend_win)) continue;
-            best = &at;
-            best_s = at_s;
+            asked.emplace_back(&at, plan_rules::dense_split_seconds(at, hw, model, mix));
+            least_s = std::min(least_s, asked.back().second);
         }
+        const Placement * best = &placement;
+        double best_s = wide_s;
+        for (const auto & [at, seconds] : asked)
+            if (!challenger_wins(SideCost{seconds}, SideCost{least_s}, (double) pol.min_backend_win)) {
+                best = at;
+                best_s = seconds;
+                break;
+            }
         if (best != &placement) {
             RunConfig narrow = cfg;
             narrow.n_ubatch = (int) best->compute_width;
