@@ -168,24 +168,22 @@ struct RunConfig {
     // whose template cannot be read falls back to the raw prompt, with a warning.
     bool chatml = false;
 
-    // Render the chat template with reasoning enabled. Passed to the template as the
-    // `enable_thinking` kwarg, so a reasoning model only emits
-    // its thinking channel when true. Off suppresses reasoning at the source rather than
-    // relying on the display-time parser, which cannot strip a format it does not know.
+    // Ask the template to switch reasoning on or off. When neither its flag nor a prefill
+    // can suppress reasoning, Off uses the span budget with a default of zero.
     // Only meaningful with chatml; the raw-prompt path ignores it. Off by default: on device a
     // reasoning model can spend a whole turn's budget thinking before it answers (#331).
     bool think = false;
 
     // How hard a reasoning model thinks, passed to the chat template as its `reasoning_effort`
     // variable: a template that reads it renders the level it names, one that does not ignores it.
-    // Empty (the default) passes nothing, so the template's own default holds. The engine keeps no
+    // Empty keeps the template default outside the thinking-off fallback. The engine keeps no
     // list of levels: a level is the template's word. A value that means off (reasoning_effort_off)
     // turns thinking off, any other turns it on (think_with_effort), whatever `think` says.
     std::string reasoning_effort;
 
     // Most tokens a reasoning span may take before the engine closes it and the model answers
     // (llama.cpp's --reasoning-budget, its reasoning-budget sampler). The span's open and close are
-    // the ones the model's chat template declares. -1 (the default): no limit; 0: the span is closed
+    // the ones the model's chat template declares. -1: unlimited unless falling back to 0. At 0 the span closes
     // as soon as it opens. A model whose template declares no span is unaffected.
     static constexpr int reasoning_budget_unlimited = -1;
     int reasoning_budget = reasoning_budget_unlimited;

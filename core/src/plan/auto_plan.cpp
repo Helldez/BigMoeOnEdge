@@ -462,9 +462,15 @@ bool probe_facts(PlanStages & st, const RunConfig & cfg, const AutoPlanOptions &
     if (!st.starting()) return false; // storage
     // Where the expert reads land, which on a split model is not the file the caller named.
     // dt:plan.facts.storage
-    if (opt.probe_io)
-        probe_storage(r.hw, r.model.expert_file.empty() ? path : r.model.expert_file.c_str(),
-                      r.model.expert_slice_bytes, r.model.expert_file_spans);
+    if (opt.probe_io) {
+        const std::string file = r.model.expert_file.empty() ? cfg.model_path : r.model.expert_file;
+        StorageFacts known;
+        // dt:plan.facts.storage.known
+        if (opt.known_storage && opt.known_storage(file, known))
+            r.hw.storage = known;
+        else
+            probe_storage(r.hw, file.c_str(), r.model.expert_slice_bytes, r.model.expert_file_spans);
+    }
     detail::log_memory_snapshot("auto-storage");
     // What the run must at least hold: the dense set and the cache FLOOR the engine will enforce,
     // which is the larger of one token cycle and the generic guard - not one token cycle alone.

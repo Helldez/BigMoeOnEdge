@@ -363,6 +363,7 @@ json App::config_object(const json * rejected) {
             unmet[key] = fs::u8path(named).filename().u8string() + " is not made for this model, so it is not used.";
     }
     json o = {{"values", config_values(cfg)},
+              {"agent_think", think_with_effort(cfg.think, cfg.reasoning_effort)},
               {"user_keys", store.operator_keys()},
               {"launch_keys", store.launch_keys()},
               {"args", to_args(opened)},

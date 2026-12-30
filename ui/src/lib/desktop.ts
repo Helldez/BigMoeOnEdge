@@ -20,7 +20,16 @@ export interface DesktopInfo {
   version: string;
   target: string;
   prefs: DesktopPrefs;
+  notice?: string | null;
   network?: DesktopNetwork | null;
+}
+
+export function visibleDesktopNotice(
+  notice: string | null | undefined,
+  dismissed: string | null | undefined,
+): string | null {
+  const text = notice?.trim();
+  return text && text !== dismissed ? text : null;
 }
 
 /** The calls the app adds; each may answer at once or with a promise. */

@@ -81,11 +81,29 @@ constexpr uint64_t k_outrun_bytes = 64ull << 20;
 // model is gigabytes; the probe needs a working set, not the layer.
 constexpr uint64_t k_hold_max_bytes = 256ull << 20;
 // A graph's size bounds its nodes AND its leafs together. Every node here is one matmul, whose weight,
-// input and (for the experts) selection are leafs of their own, so a graph of n of them holds up to
-// 4n entries: sized for nodes alone, a model whose layer needs many copies to outrun the last-level
+// input and (for the experts) selection view and backing table are entries of their own, so size
+// generously: sized for nodes alone, a model whose layer needs many copies to outrun the last-level
 // cache (a 512-expert block measured on a 24 GB card) overflowed it and aborted the plan.
 size_t graph_size(size_t n_nodes) {
-    return n_nodes * 4 + 8;
+    return n_nodes * 6 + 16;
+}
+
+// Build a routing-index tensor the way llama.cpp's graph hands one to MUL_MAT_ID
+// (ggml_argsort_top_k): a 2-D view [k, n_tok] of an [n_experts, n_tok] table, so its
+// row stride carries the full expert count. Callers fill `backing` (the first `k` slots
+// of each row) rather than the non-contiguous view.
+struct IdTable {
+    ggml_tensor * backing = nullptr; // [max(n_experts, k), n_tok]
+    ggml_tensor * view = nullptr;    // [k, n_tok] view over backing
+    int64_t cols = 0;                // row stride in elements (backing->ne[0])
+};
+
+IdTable make_id_table(ggml_context * ctx, int64_t n_experts, int64_t k, int64_t n_tok) {
+    const int64_t cols = std::max<int64_t>(n_experts, k);
+    ggml_tensor * backing = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, cols, n_tok);
+    if (!backing) return {};
+    ggml_tensor * view = cols > k ? ggml_view_2d(ctx, backing, k, n_tok, backing->nb[1], 0) : backing;
+    return {backing, view, cols};
 }
 
 // The most copies of a layer's matrices a pass reads, for a model so small that one copy sits in a
@@ -325,9 +343,10 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
     const size_t n_ex = L.experts.size(), n_de = L.dense.size();
     const size_t n_nodes =
         (size_t) L.replicas_e * n_ex * (size_t) L.groups + n_ex + (size_t) L.replicas_d * n_de + n_de;
-    // Each node's product and input, and at most one weight scale (weight_matmul.h).
+    // Each node's product and input, at most one weight scale (weight_matmul.h), and each group's
+    // routing-index backing table and view.
     const size_t n_tensors =
-        n_nodes * 3 + (size_t) L.replicas_e * n_ex + (size_t) L.replicas_d * n_de + (size_t) L.groups + 8;
+        n_nodes * 3 + (size_t) L.replicas_e * n_ex + (size_t) L.replicas_d * n_de + (size_t) L.groups * 2 + 12;
     ggml_init_params ip{};
     ip.mem_size = ggml_tensor_overhead() * n_tensors + ggml_graph_overhead_custom(graph_size(n_nodes), false) * 4;
     ip.no_alloc = true;
@@ -350,23 +369,24 @@ LayerRun run_layer(ggml_backend_dev_t dev, const Layer & L, int n_threads) {
 
     // The routing: decode group g reads experts [g*k, g*k+k); a prefill token t reads k consecutive
     // experts from t*k on, round the held set, so every held expert gets the same batch.
+    const int64_t held = L.experts.empty() ? 0 : L.experts.front().n_held;
     std::vector<ggml_tensor *> dec_ids;
     for (int64_t gi = 0; gi < L.groups; ++gi) {
-        ggml_tensor * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, L.k, 1);
-        std::vector<int32_t> v((size_t) L.k);
+        const IdTable idt = make_id_table(ctx, held, L.k, 1);
+        std::vector<int32_t> v((size_t) idt.cols, 0);
         for (int64_t j = 0; j < L.k; ++j)
             v[(size_t) j] = (int32_t) (gi * L.k + j);
-        id_sets.emplace_back(ids, std::move(v));
-        dec_ids.push_back(ids);
+        id_sets.emplace_back(idt.backing, std::move(v));
+        dec_ids.push_back(idt.view);
     }
-    const int64_t held = L.experts.empty() ? 0 : L.experts.front().n_held;
-    ggml_tensor * wide_ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, L.k, L.wide_tokens);
+    const IdTable wide_idt = make_id_table(ctx, held, L.k, L.wide_tokens);
+    ggml_tensor * wide_ids = wide_idt.view;
     {
-        std::vector<int32_t> v((size_t) (L.k * L.wide_tokens));
+        std::vector<int32_t> v((size_t) (wide_idt.cols * L.wide_tokens), 0);
         for (int64_t t = 0; t < L.wide_tokens; ++t)
             for (int64_t j = 0; j < L.k; ++j)
-                v[(size_t) (t * L.k + j)] = (int32_t) ((t * L.k + j) % held);
-        id_sets.emplace_back(wide_ids, std::move(v));
+                v[(size_t) (t * wide_idt.cols + j)] = (int32_t) ((t * L.k + j) % held);
+        id_sets.emplace_back(wide_idt.backing, std::move(v));
     }
 
     uint32_t salt = 0;
@@ -481,18 +501,19 @@ bool run_wide_matrix(
     ggml_backend_t backend, ggml_backend_dev_t dev, const Layer & L, const Matrix & m, int64_t n_embd, int64_t width) {
     const bool expert = m.expert_bytes > 0;
     ggml_init_params ip{};
-    ip.mem_size = ggml_tensor_overhead() * 8 + ggml_graph_overhead();
+    ip.mem_size = ggml_tensor_overhead() * 12 + ggml_graph_overhead();
     ip.no_alloc = true;
     ggml_context * ctx = ggml_init(ip);
     if (!ctx) return false;
     std::vector<ggml_tensor *> scales;
-    ggml_tensor *y = nullptr, *ids = nullptr;
+    ggml_tensor * y = nullptr;
+    IdTable idt;
     if (expert) {
         const int64_t rows = m.ne0 == n_embd && m.ne1 != n_embd ? 1 : L.k;
         ggml_tensor * w = ggml_new_tensor_3d(ctx, m.type, m.ne0, m.ne1, m.n_held);
         ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, m.ne0, rows, width);
-        ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, L.k, width);
-        y = weight_mul_mat_id(ctx, w, x, ids, &scales);
+        idt = make_id_table(ctx, m.n_held, L.k, width);
+        y = idt.view ? weight_mul_mat_id(ctx, w, x, idt.view, &scales) : nullptr;
     } else {
         ggml_tensor * w = ggml_new_tensor_2d(ctx, m.type, m.ne0, m.ne1);
         y = weight_mul_mat(ctx, w, ggml_new_tensor_2d(ctx, GGML_TYPE_F32, m.ne0, width), &scales);
@@ -503,17 +524,18 @@ bool run_wide_matrix(
         ggml_build_forward_expand(gf, y);
         uint64_t bytes = 0;
         for (ggml_tensor * t = ggml_get_first_tensor(ctx); t; t = ggml_get_next_tensor(ctx, t))
-            bytes += ggml_nbytes(t);
+            if (!t->view_src) bytes += ggml_nbytes(t);
         ggml_backend_buffer_t buf =
             device_free(dev) / 4 >= bytes ? ggml_backend_alloc_ctx_tensors(ctx, backend) : nullptr;
         ok = buf != nullptr;
         if (buf) {
             ggml_backend_buffer_clear(buf, 0);
-            if (ids) {
-                std::vector<int32_t> v((size_t) (L.k * width));
-                for (size_t i = 0; i < v.size(); ++i)
-                    v[i] = (int32_t) (i % (size_t) m.n_held);
-                ggml_backend_tensor_set(ids, v.data(), 0, ggml_nbytes(ids));
+            if (idt.backing) {
+                std::vector<int32_t> v((size_t) (idt.cols * width), 0);
+                for (int64_t t = 0; t < width; ++t)
+                    for (int64_t j = 0; j < L.k; ++j)
+                        v[(size_t) (t * idt.cols + j)] = (int32_t) ((t * L.k + j) % m.n_held);
+                ggml_backend_tensor_set(idt.backing, v.data(), 0, ggml_nbytes(idt.backing));
             }
             set_unit_scales(scales);
             ok = ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS;

@@ -8,6 +8,7 @@
   import { WORDMARK } from '../lib/logo';
   import ModelCard from './ModelCard.svelte';
   import ConversationList from './sidebar/ConversationList.svelte';
+  import { tabTitle } from '../lib/machine';
   import { href, type Route } from '../lib/route';
   import { agent } from '../stores/agent.svelte';
   import { prefs } from '../stores/prefs.svelte';
@@ -19,6 +20,8 @@
 
   let query = $state('');
   let collapsed = $derived(prefs.sidebarCollapsed && !drawer);
+  // Which computer answers: with several servers open in a browser the pages are otherwise the same (#953).
+  let computer = $derived(server.info?.host.name);
 
   // The screens, the machine first: it is what the app is about. One column, open or folded.
   const NAV: { route: Route; icon: IconName; key: string }[] = [
@@ -39,9 +42,14 @@
 
 <nav class="side" class:collapsed aria-label={t('nav.label')}>
   <div class="brand-row">
-    <a class="brand" href={href('chat')} onclick={onNavigate} aria-label={t('app.name')}>
+    <a class="brand" href={href('chat')} onclick={onNavigate} aria-label={tabTitle(t('app.name'), computer)} title={collapsed ? computer : undefined}>
       <span class="mark"><Logo size={24} /></span>
-      {#if !collapsed}<span>{WORDMARK.name}</span>{/if}
+      {#if !collapsed}
+        <span class="names">
+          <span>{WORDMARK.name}</span>
+          {#if computer}<span class="computer muted" title={computer}>{computer}</span>{/if}
+        </span>
+      {/if}
     </a>
     {#if !drawer}
       <button
@@ -156,6 +164,20 @@
   }
   .brand .mark {
     flex: none;
+  }
+  .names {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.15;
+  }
+  .computer {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    font-size: 0.8rem;
+    letter-spacing: normal;
   }
   .actions {
     display: flex;
