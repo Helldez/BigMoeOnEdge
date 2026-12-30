@@ -484,8 +484,7 @@ private fun ErrorCard(err: String, code: String, ctx: Pair<Int, Pair<String, Str
                 style = MaterialTheme.typography.bodySmall, color = tokens.muted,
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Spacer(Modifier.weight(1f))
+        Actions(align = Alignment.End) {
             when {
                 contextFull -> {
                     if (ctx != null) TextButton(onClick = { nav.openSetting(ctx.second.first) }) { Text(Words.t("context.raise", "label" to ctx.second.second)) }

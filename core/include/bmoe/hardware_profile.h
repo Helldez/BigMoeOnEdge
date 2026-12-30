@@ -194,6 +194,13 @@ struct ComputeDevice {
     // while the experts are computed on the host, so it is a question of its own. Unknown until asked.
     Tri runs_expert_view = Tri::Unknown;
 
+    // Whether this device's buffer layout lets the prefill arena place and write one routed expert
+    // at a time at `e * (whole_alloc / n_expert)` (DeviceExpertArena::size_slots). A backend that
+    // adds per-tensor padding or re-lays quantized tensors across the whole stack makes one expert's
+    // allocation exceed its share and fails at load; asking here keeps the plan from arming it.
+    // Unknown until asked (older synthetic profiles stay unaffected).
+    Tri addresses_one_expert = Tri::Unknown;
+
     // Whether a device expert cache can compute here. Only a refusal of the view counts against it: a
     // profile recorded before that question was asked keeps the answer it was planned on.
     bool computes_cached_experts() const { return runs_expert_op == Tri::Yes && runs_expert_view != Tri::No; }

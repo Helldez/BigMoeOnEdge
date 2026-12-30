@@ -265,6 +265,14 @@ target_link_libraries(bmoe_device_probe_test PRIVATE bmoe_core)
 target_include_directories(bmoe_device_probe_test PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
 add_test(NAME device_probe COMMAND bmoe_device_probe_test)
 
+# Shared geometric check used by DeviceExpertArena::size_slots and probe_device_support (#936, #972).
+add_executable(bmoe_expert_slot_layout_test expert_slot_layout_test.cpp)
+target_link_libraries(bmoe_expert_slot_layout_test PRIVATE bmoe_core)
+target_include_directories(bmoe_expert_slot_layout_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/core/src/moe
+    ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
+add_test(NAME expert_slot_layout COMMAND bmoe_expert_slot_layout_test)
+
 # probe_bandwidth on the expert formats ggml cannot encode without importance weights (#321): the
 # probe quantizes into the model's own type, and those formats used to abort `--auto`. Host only.
 add_executable(bmoe_bandwidth_probe_test bandwidth_probe_test.cpp)
@@ -444,6 +452,14 @@ if(PYTHON3)
     add_test(NAME compute_reservation COMMAND bmoe_compute_reservation_test
              "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-qwen3moe.gguf")
     set_tests_properties(compute_reservation PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_qwen3moe)
+    # The real-layer probe's graphs against the layout llama.cpp's own have (#972), on a watched device.
+    add_executable(bmoe_layer_probe_test layer_probe_test.cpp)
+    target_link_libraries(bmoe_layer_probe_test PRIVATE bmoe_core)
+    target_include_directories(bmoe_layer_probe_test PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/src/plan
+        ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
+    add_test(NAME layer_probe COMMAND bmoe_layer_probe_test "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-qwen3moe.gguf")
+    set_tests_properties(layer_probe PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_qwen3moe)
     # A draft model for the qwen3moe fixture, and the session that drafts with it.
     set(_drafter "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-drafter.gguf")
     add_test(

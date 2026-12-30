@@ -220,6 +220,7 @@ ModelLibrary::ModelFacts ModelLibrary::probe(const std::string & path) {
     facts.arch = m.arch;
     facts.streamable = m.ok && m.is_moe;
     const GgufHeaderFacts head = header(path);
+    facts.own_head = head.n_nextn > 0;
     facts.role = file_role_name(file_role(head));
     facts.name = head.name;
     std::lock_guard<std::mutex> lk(m_);
@@ -266,6 +267,10 @@ std::string ModelLibrary::companion_used(CompanionKind kind, const std::string &
         if (!with.empty()) own = {with, header(with), 0};
     }
     return bmoe::server::companion_used(kind, model, own, beside(path));
+}
+
+bool ModelLibrary::draft_of_another(const std::string & path, const std::string & file) {
+    return bmoe::server::draft_of_another(header(path), header(file));
 }
 
 std::string ModelLibrary::downloaded_with(const std::string & path) const {

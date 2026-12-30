@@ -334,6 +334,15 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
             if (trials.undrafted_prompt_seconds > 0.0)
                 record_prompt_rate(off, trials.undrafted_prompt_tokens / trials.undrafted_prompt_seconds,
                                    trials.undrafted_prompt_sq / trials.undrafted_prompt_tokens, r);
+            if (cfg.moe.device_cache_mb > 0) {
+                KnobTrialConfig tier;
+                tier.device_tier = 1;
+                record_side_rate(tier, tps * trials.draft_off_ratio, r, /*drafted*/ false);
+                record_side_rate(tier, tps, r, /*drafted*/ true);
+                if (trials.undrafted_prompt_seconds > 0.0)
+                    record_prompt_rate(tier, trials.undrafted_prompt_tokens / trials.undrafted_prompt_seconds,
+                                       trials.undrafted_prompt_sq / trials.undrafted_prompt_tokens, r);
+            }
         }
         if (!trials.served_rate_said) {
             trials.served_rate_said = true;

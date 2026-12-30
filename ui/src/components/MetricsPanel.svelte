@@ -31,7 +31,7 @@
 <div class="tiles">
   <section class="card tile" aria-labelledby="tile-speed">
     <h2 id="tile-speed">{t('metrics.speed')}</h2>
-    <p class="value figure">{formatNum(m.tokS, 1)} <small>{t('unit.tokPerSec')}</small></p>
+    <p class="value figure">{formatNum(m.tokS ?? done?.tok_s ?? null, 1)} <small>{t('unit.tokPerSec')}</small></p>
     <Sparkline values={m.tokHistory} label={t('metrics.speed.history')} />
     <p class="note muted">{done ? t('metrics.speed.avg', { rate: formatNum(done.tok_s, 1) }) : t('metrics.waiting')}</p>
   </section>

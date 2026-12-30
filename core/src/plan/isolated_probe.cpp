@@ -35,17 +35,17 @@ bool tri_from(const std::string & v, Tri & out) {
 
 // How many fields a complete line carries. A line with fewer is a child that died while printing
 // or a different build's idea of the format, and neither may be half-applied.
-constexpr int k_fields = 27;
+constexpr int k_fields = 28;
 
 } // namespace
 
 std::string device_facts_to_text(const ComputeDevice & d) {
-    char b[832];
+    char b[864];
     std::snprintf(
         b, sizeof(b),
-        "v=7 shared=%c hostbuf=%c hostptr=%c async=%c rebind=%d runs=%c runsview=%c repack=%c bw=%.6g ident=%c "
+        "v=8 shared=%c hostbuf=%c hostptr=%c async=%c rebind=%d runs=%c runsview=%c repack=%c bw=%.6g ident=%c "
         "hpok=%c split=%.9g splits=%u wide=%.6g wideok=%c locked=%c up=%.6g uphb=%.6g expert=%.6g dense=%.6g "
-        "hop=%.9g priv=%llu privfree=%llu bufmax=%llu work=%llu workhalf=%llu workwidth=%u",
+        "hop=%.9g priv=%llu privfree=%llu bufmax=%llu work=%llu workhalf=%llu workwidth=%u oneexp=%c",
         tri_char(d.shares_host_memory), tri_char(d.host_buffer), tri_char(d.host_ptr_buffers), tri_char(d.async_copies),
         d.rebindable ? 1 : 0, tri_char(d.runs_expert_op), tri_char(d.runs_expert_view), tri_char(d.needs_repack),
         d.memory_bandwidth_gibs, tri_char(d.identity_ok), tri_char(d.host_ptr_verified), d.split_seconds,
@@ -53,7 +53,7 @@ std::string device_facts_to_text(const ComputeDevice & d) {
         d.upload_gibs, d.upload_host_buffer_gibs, d.expert_gibs, d.dense_gibs, d.host_hop_seconds,
         (unsigned long long) d.private_memory_total, (unsigned long long) d.private_memory_free,
         (unsigned long long) d.buffer_max_bytes, (unsigned long long) d.pass_work_bytes,
-        (unsigned long long) d.pass_work_half_bytes, (unsigned) d.pass_work_width);
+        (unsigned long long) d.pass_work_half_bytes, (unsigned) d.pass_work_width, tri_char(d.addresses_one_expert));
     return b;
 }
 
@@ -69,7 +69,7 @@ bool device_facts_from_text(const std::string & text, ComputeDevice & d) {
         const std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
         bool ok = true;
         if (k == "v") {
-            versioned = v == "7"; // the same binary on both ends: a mismatch is noise
+            versioned = v == "8"; // the same binary on both ends: a mismatch is noise
             continue;
         } else if (k == "shared")
             ok = tri_from(v, n.shares_host_memory);
@@ -125,6 +125,8 @@ bool device_facts_from_text(const std::string & text, ComputeDevice & d) {
             n.pass_work_half_bytes = std::strtoull(v.c_str(), nullptr, 10);
         else if (k == "workwidth")
             n.pass_work_width = (uint32_t) std::strtoul(v.c_str(), nullptr, 10);
+        else if (k == "oneexp")
+            ok = tri_from(v, n.addresses_one_expert);
         else
             return false;
         if (!ok) return false;

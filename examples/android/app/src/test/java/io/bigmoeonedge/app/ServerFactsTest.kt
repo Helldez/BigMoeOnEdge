@@ -11,6 +11,7 @@ import io.bigmoeonedge.app.data.summaryFields
 import io.bigmoeonedge.app.engine.ModelInfo
 import io.bigmoeonedge.app.engine.ModelsList
 import io.bigmoeonedge.app.engine.ParamSpec
+import io.bigmoeonedge.app.engine.shortValue
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -66,6 +67,27 @@ class ServerFactsTest {
         val b = breakdown(Telemetry().applyToken(JSONObject("""{"step":1,"wall_ms":100,"flash_wait_ms":10,"cpu_ms":400}""")))
         assertEquals(0.0, b.computeMs, 1e-9)
         assertEquals(-1.0, b.cpuBusyPct, 1e-9)
+    }
+
+    @Test
+    fun speculativeBatchesScaleRateAndCarryAlongRowsPreservePassMetrics() {
+        val t = Telemetry()
+        t.computeThreads = 4
+        t.busyThreads = 4
+        t.applyToken(JSONObject("""{"step":1,"steps":10,"wall_ms":90,"flash_wait_ms":18,"mgmt_ms":3,"cpu_ms":240,"cache_hit_pct":70,"mtp_batch":3}"""))
+        assertEquals(3, t.mtpBatch)
+        assertEquals(1000.0 * 3 / 90.0, t.tokensPerSecond, 1e-9)
+        t.applyToken(JSONObject("""{"step":2,"steps":10,"wall_ms":0,"flash_wait_ms":0,"mgmt_ms":0,"cpu_ms":0,"cache_hit_pct":75,"mtp_batch":3}"""))
+        assertEquals(2, t.step)
+        assertEquals(75.0, t.cacheHitPct, 1e-9)
+        assertEquals(90.0, t.wallMs, 1e-9)
+        assertEquals(1000.0 * 3 / 90.0, t.tokensPerSecond, 1e-9)
+        val b = breakdown(t)
+        assertEquals(30.0, b.wallMs, 1e-9)
+        assertEquals(6.0, b.flashWaitMs, 1e-9)
+        assertEquals(1.0, b.mgmtMs, 1e-9)
+        assertEquals(20.0, b.computeMs, 1e-9)
+        assertEquals(3.0, b.unattributedMs, 1e-9)
     }
 
     @Test
@@ -139,5 +161,34 @@ class ServerFactsTest {
         } finally {
             csv.delete()
         }
+    }
+
+    @Test
+    fun aLongSettingValueIsCutShort() {
+        assertEquals("x".repeat(120), shortValue("x".repeat(120)))
+        assertEquals("x".repeat(119) + "…", shortValue("x".repeat(121)))
+    }
+
+    @Test
+    fun runEntryParsesNonDefaultSettingsAndFallsBackToChanged() {
+        val runs = io.bigmoeonedge.app.engine.RunEntry.list(
+            JSONObject(
+                """{"runs":[
+                  {"id":"2","model":"a.gguf","started":10,"auto":true,"sentence":"Streams","tokens":64,"cache_hit_pct":81.5,
+                   "changed":[{"key":"ctx-size","label":"Context","value_text":"8192"}],
+                   "non_default":[{"key":"cache-mb","label":"Cache","value_text":"4.0 GiB","default_text":"0","source":"plan"}]},
+                  {"id":"1","model":"b.gguf","started":5,"auto":false,
+                   "changed":[{"key":"temp","label":"Temperature","value_text":"0.7"}]}
+                ]}""",
+            ),
+        )
+        assertEquals(2, runs.size)
+        assertEquals("Streams", runs[0].sentence)
+        assertEquals(64, runs[0].tokens)
+        assertEquals(81.5, runs[0].cacheHitPct, 1e-9)
+        assertEquals("cache-mb", runs[0].effectiveSettings.single().key)
+        assertEquals("plan", runs[0].effectiveSettings.single().source)
+        assertEquals("temp", runs[1].effectiveSettings.single().key)
+        assertEquals("user", runs[1].effectiveSettings.single().source)
     }
 }

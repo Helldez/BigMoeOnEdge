@@ -255,7 +255,8 @@ owns (`set`): the provider pointing at this server, the model, its context and t
 asks for, whether it reads images and reasons. Connect changes those keys in place and nothing else
 (`server/config_edit`): comments, order and every other key stay as the person wrote them, in
 JSON (with comments, trailing commas and JSON5's bare keys), TOML (top-level keys and whole tables)
-and YAML (block mappings). A file it cannot read is refused with the reason and not touched; a
+and YAML (block mappings, and mappings in braces, of the whole file or of one key, where the new key is
+written inside them). A file it cannot read is refused with the reason and not touched; a
 change to several files is all or none. The first Connect keeps a copy of each file it changes
 (`<file>.bmoe-backup-<UTC time>`).
 

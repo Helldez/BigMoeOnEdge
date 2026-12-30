@@ -8,6 +8,7 @@
 #include "../engine/llama_log.h"
 #include "memory_topology.h"
 #include "open_device.h"
+#include "../moe/expert_slot_layout.h"
 #include "../moe/weight_matmul.h"
 #include "../util/backend_procs.h"
 
@@ -714,6 +715,40 @@ void probe_device_support(HardwareProfile & hw, const ModelProfile & model) {
             };
             d.runs_expert_op = runs_all(ops);
             d.runs_expert_view = runs_all(view_ops);
+
+            // Ask whether this device's buffer layout lets the prefill arena address and write one
+            // routed expert at a time (the same geometric check DeviceExpertArena::size_slots runs).
+            if (ggml_backend_buffer_type_t dev_buft = ggml_backend_dev_buffer_type(dev)) {
+                bool checked = false;
+                bool all_ok = true;
+                if (!model.expert_specs.empty()) {
+                    for (const ModelProfile::ExpertTensorSpec & spec : model.expert_specs) {
+                        const ExpertSlotLayout sl = check_expert_slot_layout(
+                            dev_buft, (ggml_type) spec.type_id, spec.ne0, spec.ne1, (int64_t) model.n_expert);
+                        if (sl.failure == ExpertSlotLayout::Failure::BadArgs) continue;
+                        checked = true;
+                        if (!sl.ok) {
+                            all_ok = false;
+                            break;
+                        }
+                    }
+                } else {
+                    for (int id : types) {
+                        const ggml_type type = (ggml_type) id;
+                        const int64_t blk = ggml_blck_size(type);
+                        if (blk <= 0) continue;
+                        const ExpertSlotLayout sl =
+                            check_expert_slot_layout(dev_buft, type, blk * 8, blk * 8, (int64_t) model.n_expert);
+                        if (sl.failure == ExpertSlotLayout::Failure::BadArgs) continue;
+                        checked = true;
+                        if (!sl.ok) {
+                            all_ok = false;
+                            break;
+                        }
+                    }
+                }
+                if (checked) d.addresses_one_expert = all_ok ? Tri::Yes : Tri::No;
+            }
 
             // A device that executes this layout only out of a buffer type of its own needs the
             // weight converted at load. For a streamed expert that is fatal rather than merely

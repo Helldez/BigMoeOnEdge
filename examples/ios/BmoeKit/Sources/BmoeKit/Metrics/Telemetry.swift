@@ -6,6 +6,7 @@ public struct Telemetry: Equatable, Sendable {
     public var step = 0
     public var steps = 0
     public var wallMs = 0.0
+    public var mtpBatch = 1
     /// The measured flash term that is a share of the wall, as the server chose it for the run's
     /// mode (`flash_wait_ms`): shown as "flash wait" without knowing whether the session overlaps.
     public var flashWaitMs = 0.0
@@ -44,7 +45,7 @@ public struct Telemetry: Equatable, Sendable {
     public init() {}
 
     public var finished: Bool { avgTokensPerSecond > 0 }
-    public var tokensPerSecond: Double { wallMs > 0 ? 1000 / wallMs : 0 }
+    public var tokensPerSecond: Double { wallMs > 0 ? (1000 * Double(max(1, mtpBatch))) / wallMs : 0 }
     /// The rate shown: the last token's while generating, the run's average after.
     public var rate: Double { finished ? avgTokensPerSecond : tokensPerSecond }
     public var mtpAcceptancePct: Double { mtpDrafted > 0 ? 100 * Double(mtpAccepted) / Double(mtpDrafted) : -1 }
@@ -59,12 +60,16 @@ public struct Telemetry: Equatable, Sendable {
     public mutating func apply(token o: JSON) {
         step = o["step"].int(or: 0)
         steps = o["steps"].int(or: 0)
-        wallMs = o["wall_ms"].double(or: 0)
-        flashWaitMs = o["flash_wait_ms"].double(or: 0)
-        mgmtMs = o["mgmt_ms"].double(or: 0)
         cacheHitPct = o["cache_hit_pct"].double(or: -1)
-        majflt = o["majflt"].double(or: 0)
-        cpuMs = o["cpu_ms"].double(or: 0)
+        let w = o["wall_ms"].double(or: 0)
+        if w > 0 {
+            wallMs = w
+            mtpBatch = max(1, o["mtp_batch"].int(or: 1))
+            flashWaitMs = o["flash_wait_ms"].double(or: 0)
+            mgmtMs = o["mgmt_ms"].double(or: 0)
+            majflt = o["majflt"].double(or: 0)
+            cpuMs = o["cpu_ms"].double(or: 0)
+        }
         let temp = o["cpu_temp_c"].double(or: -1)
         if temp > 0 { cpuTempC = temp }
         // The cache's size travels on every token too, so the live tile can say it before the end.
@@ -99,17 +104,18 @@ public struct Telemetry: Equatable, Sendable {
     /// measurement contributes 0 and its time stays unattributed: it is never rebuilt from the wall.
     public var breakdown: Breakdown {
         let avg = finished
-        let wall = avg ? 1000 / avgTokensPerSecond : wallMs
-        let flash = max(0, avg ? avgFlashWaitMs : flashWaitMs)
-        let mgmt = max(0, avg ? avgMgmtMs : mgmtMs)
-        let cpu = avg ? (avgCpuSecondsPerToken >= 0 ? avgCpuSecondsPerToken * 1000 : 0) : max(0, cpuMs)
+        let scale = avg ? 1.0 : 1.0 / Double(max(1, mtpBatch))
+        let wall = avg ? 1000 / avgTokensPerSecond : wallMs * scale
+        let flash = max(0, avg ? avgFlashWaitMs : flashWaitMs * scale)
+        let mgmt = max(0, avg ? avgMgmtMs : mgmtMs * scale)
+        let cpu = avg ? (avgCpuSecondsPerToken >= 0 ? avgCpuSecondsPerToken * 1000 : 0) : max(0, cpuMs * scale)
         let compute = computeThreads > 0 ? cpu / Double(computeThreads) : 0
         // The busy threads include the read lanes under overlap; the compute threads divide the same
         // numerator down to one compute thread. Two denominators on purpose.
         let cpuBusy = cpu > 0 && wall > 0 && busyThreads > 0 ? cpu / (wall * Double(busyThreads)) * 100 : -1
         return Breakdown(wallMs: wall, computeMs: compute, flashWaitMs: flash, mgmtMs: mgmt,
                          unattributedMs: max(0, wall - compute - flash - mgmt), isAverage: avg, cpuBusyPct: cpuBusy,
-                         faultsPerToken: avg && avgCpuSecondsPerToken >= 0 ? avgMajfltPerToken : majflt)
+                         faultsPerToken: avg && avgCpuSecondsPerToken >= 0 ? avgMajfltPerToken : majflt * scale)
     }
 }
 

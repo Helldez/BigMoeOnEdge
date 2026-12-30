@@ -113,11 +113,15 @@ double choose_spec(Plan & p,
         if (x.knob == "spec") return 0.0; // a plan made again from this one already asked
     const RunConfig & c = p.config;
     if (c.spec.enabled()) return 0.0;
-    // The experts' copy's side yields to the draft's: a load that times a draft times nothing else, and the
-    // copy's side waits for one that does not.
+    // Copy, width, and (on a device cache) device_tier == 1 yield to the draft; on an unconfirmed
+    // answer_device check, only an inline MTP head arms on Load 1 (external files wait for Load 2).
     KnobTrialConfig pending = c.trial;
     pending.staging_side = -1;
-    if (names_side(pending) || !pending.answer_device.empty()) return 0.0;
+    pending.width_side = -1;
+    if (c.moe.device_cache_mb > 0 && pending.device_tier == 1) pending.device_tier = -1;
+    if (names_side(pending)) return 0.0;
+    if (!pending.answer_device.empty() && (c.moe.device_cache_mb <= 0 || !m.has_mtp || !m.mtp_head_file.path.empty()))
+        return 0.0;
     const StepRates rates = step_rates(c, hw, m);
     // The decode without a draft, priced the same way as the drafts, so the two prices are compared with
     // each other and a measurement with a measurement.
@@ -158,6 +162,8 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
     std::vector<ArmedDraft> options;
     for (const DraftOption & o : all) {
         const bool head = o.source == DraftSource::mtp;
+        // Unconfirmed answer_device: inline MTP head only, keeping external draft files off Load 1 peak RAM.
+        if (!c.trial.answer_device.empty() && !(head && m.has_mtp && m.mtp_head_file.path.empty())) continue;
         const int share_at = head ? mk.spec_draft : mk.drafter_draft;
         std::vector<int> widths;
         if (req.is_pinned("draft"))
@@ -195,6 +201,12 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
                 a.config.spec.draft_max = d;
                 uint64_t file_weights = 0;
                 StepRates at = rates;
+                const auto replan_clear = [](const RunConfig & rc) {
+                    KnobTrialConfig qp = rc.trial;
+                    qp.staging_side = qp.width_side = -1;
+                    if (rc.moe.device_cache_mb > 0 && qp.device_tier == 1) qp.device_tier = -1;
+                    return !names_side(qp) && (qp.answer_device.empty() || rc.moe.device_cache_mb > 0);
+                };
                 // A head in a file of its own is placed by the plan made again with it armed (place_draft_file),
                 // as a draft model off a card's cache is.
                 if (head && !m.mtp_head_file.path.empty()) {
@@ -203,8 +215,7 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
                     armed.spec = a.config.spec;
                     armed.spec.mtp_head_on_devices = false;
                     auto q = std::make_shared<Plan>(plan_run_placed(armed, hw, m, projected, req, pol));
-                    if (q->config.spec.is_mtp() && !names_side(q->config.trial) &&
-                        q->config.trial.answer_device.empty()) {
+                    if (q->config.spec.is_mtp() && replan_clear(q->config)) {
                         a.config = q->config;
                         a.replanned = q;
                         at = step_rates(a.config, hw, m);
@@ -220,8 +231,7 @@ std::vector<ArmedDraft> price_draft_options(const Plan & p,
                         armed.spec = a.config.spec;
                         armed.spec.drafter_on_devices = false;
                         auto q = std::make_shared<Plan>(plan_run_placed(armed, hw, m, projected, req, pol));
-                        if (q->config.spec.drafter_on_devices && !names_side(q->config.trial) &&
-                            q->config.trial.answer_device.empty()) {
+                        if (q->config.spec.drafter_on_devices && replan_clear(q->config)) {
                             a.config = q->config;
                             a.replanned = q;
                             at = step_rates(a.config, hw, m);
@@ -326,7 +336,11 @@ double pick_and_arm(Plan & p,
     const auto arm = [&](const ArmedDraft & a, int side) -> bool {
         RunConfig armed = a.config;
         armed.trial.spec_side = side;
-        if (side >= 0) armed.trial.staging_side = -1;
+        if (side >= 0) {
+            armed.trial.staging_side = -1;
+            armed.trial.width_side = -1;
+            if (armed.moe.device_cache_mb > 0 && armed.trial.device_tier == 1) armed.trial.device_tier = -1;
+        }
         // validate() takes a draft beside a sampling chain, but the plan arms one only where the session
         // decodes greedily, as it did while validate() refused the pair: a draft under a chain is the
         // caller's choice (--spec), and the plan's choice stays what it was.

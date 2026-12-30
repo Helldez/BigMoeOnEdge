@@ -109,7 +109,9 @@ PlanOutcome make_plan(const RunConfig & cfg,
                       const std::vector<MeasuredKnobs> * knobs,
                       bool measure_knobs,
                       const std::atomic<bool> * stop,
-                      const std::string & data_dir) {
+                      const std::string & data_dir,
+                      StorageMemo * storage,
+                      bool measure_storage) {
     PlanOutcome o;
     if (cfg.model_path.empty()) {
         o.error = "choose a model first: a plan is for one model on this machine";
@@ -127,6 +129,10 @@ PlanOutcome make_plan(const RunConfig & cfg,
     AutoPlanOptions opt;
     opt.probe_io = true;
     opt.probe_mem = false;
+    if (storage && !measure_storage)
+        opt.known_storage = [storage](const std::string & file, StorageFacts & out) {
+            return storage->recall(file, out);
+        };
     opt.routing = routing;
     opt.knobs = knobs;
     // A person who cancels or unloads during the measuring: probe_and_plan reads it between stages
@@ -151,6 +157,10 @@ PlanOutcome make_plan(const RunConfig & cfg,
         o.error = "the measurement was stopped";
         o.body = json{{"available", true}, {"cancelled", true}, {"declined", true}, {"decline_reason", o.error}};
         return o;
+    }
+    if (storage) {
+        const std::string & expert_file = basis->facts.model.expert_file;
+        storage->keep(expert_file.empty() ? cfg.model_path : expert_file, basis->facts.hw.storage);
     }
     basis->cfg = cfg;
     basis->req = req;

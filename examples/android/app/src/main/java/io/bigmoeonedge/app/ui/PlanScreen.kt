@@ -255,8 +255,7 @@ private fun AutoPlanSwitch(checked: Boolean, enabled: Boolean, onChange: (Boolea
 /** An error with the way to try again: Measure again, beside it. */
 @Composable
 private fun RetryLine(error: String, canMeasure: Boolean, onMeasure: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.weight(1f))
+    TextWithAction(text = { Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }) {
         OutlinedButton(shape = Corner, onClick = onMeasure, enabled = canMeasure) { Text("Measure again") }
     }
 }

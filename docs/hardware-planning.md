@@ -423,7 +423,7 @@ anyone looked at all, so the plan keeps three answers apart: *this machine has n
 
 None of this writes a backend or forks one. Every backend comes from ggml; the planning rules ask
 about **properties** — `shares_host_memory`, `host_buffer`, `host_ptr_buffers`, `needs_repack`,
-`runs_expert_op`, `runs_expert_view`, `identity_ok` — and never infer hardware from a name. An adapter may match a
+`runs_expert_op`, `runs_expert_view`, `addresses_one_expert`, `identity_ok` — and never infer hardware from a name. An adapter may match a
 backend's public device description to a native API's device identity before recording a property,
 as the Metal memory-topology probe does above. That is how an NPU with two native quant formats
 excludes itself without a line in the rules written for it.
@@ -1155,6 +1155,10 @@ memory ([A model held in memory, on a device that shares it](#a-model-held-in-me
 asks the caller nothing. It costs about a second of a load already measured in seconds - 6.3 to 6.9
 on the desktop it was validated on - against a lane count worth 12% of every token afterwards.
 `--no-probe-io` opts out for a caller that must not touch the drive at all.
+
+On a phone with slow storage it costs far more, so the server keeps what it measured on a model file
+while it runs, and an auto load of that file plans from it (`AutoPlanOptions::known_storage`). A plan
+a person asks for always measures.
 
 It reads the file the experts are in (`ModelProfile::expert_file`), which on a model split into
 shards is not the file the caller names: the first shard can be metadata alone. Read there, an 85
