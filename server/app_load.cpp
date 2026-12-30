@@ -184,7 +184,7 @@ std::string App::load_current_locked(const PlanOutcome * given) {
     // dt:srv.load.record-current
     const auto records = [&] {
         mark_prefill_unconfirmed(effective);
-        log_run_start(requested);
+        log_run_start(requested, effective);
     };
     if (planning.job) {
         if (!host.accept_plan(planning.job, records)) return k_load_stopped;
@@ -273,10 +273,19 @@ void App::pair_files(RunConfig & cfg, bool weigh) {
         if (!drafts && !open) return "";
         const std::string used = lib.companion_used(kind, cfg.model_path, named);
         // dt:srv.load.draft-file-kept
-        return used.empty() && drafts ? named : used;
+        return used.empty() && drafts && !lib.draft_of_another(cfg.model_path, named) ? named : used;
     };
+    const bool named = s.has_draft_file();
     s.drafter_file = file(CompanionKind::Drafter, s.drafter_file, s.is_drafter());
     s.mtp_head = file(CompanionKind::DraftHead, s.mtp_head, s.is_mtp());
+    // The person's draft file is another model's: what places it goes with it, and with nothing else to draft
+    // with (a head of the model's own) this model runs without drafts instead of being refused.
+    // dt:srv.load.draft-file-other
+    if (named && !s.has_draft_file()) {
+        if (s.is_drafter() || !lib.probe(cfg.model_path).own_head) s.source = DraftSource::none;
+        s.drafter_on_devices = s.mtp_head_on_devices = false;
+        s.draft_device.clear();
+    }
 }
 
 void App::drop_moot_trial(RunConfig & cfg) {

@@ -12,6 +12,8 @@ import {
   memoryBand,
   modelSpan,
   paramsShort,
+  runSettings,
+  shortValue,
   tabTitle,
   sortAdvisor,
   type AdvisorRow,
@@ -185,5 +187,16 @@ describe('advisor', () => {
   it('marks the tab of a computer that is answering, named or not', () => {
     expect(tabTitle('App', 'studio', true)).toBe('● studio · App');
     expect(tabTitle('App', undefined, true)).toBe('● App');
+  });
+  it('cuts a long setting value short, and leaves the others alone', () => {
+    expect([shortValue(''), shortValue('x'.repeat(120))]).toEqual(['', 'x'.repeat(120)]);
+    expect(shortValue('x'.repeat(121))).toBe('x'.repeat(119) + '…');
+  });
+  it('returns non_default run settings when present and falls back to changed', () => {
+    const base = { model: 'm.gguf', started: 1, auto: true, measured_tok_s: 10, tokens: 64, changed: [{ key: 'k', label: 'K', value_text: '1' }] };
+    expect(runSettings(base)).toEqual([{ key: 'k', label: 'K', value_text: '1', source: 'user' }]);
+    const detailed = { ...base, non_default: [{ key: 'p', label: 'P', value_text: '2', default_text: '1', source: 'plan' as const }] };
+    expect(runSettings(detailed)).toEqual(detailed.non_default);
+    expect(runSettings({ ...base, non_default: [] })).toEqual([]);
   });
 });

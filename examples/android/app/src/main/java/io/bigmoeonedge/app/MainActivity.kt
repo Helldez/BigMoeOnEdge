@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -177,7 +178,7 @@ private fun Root() {
                             selected = screen.barItem == s,
                             onClick = { screen = s },
                             icon = { Icon(icon, contentDescription = s.label) },
-                            label = { Text(s.label) },
+                            label = { Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                     }
                 }

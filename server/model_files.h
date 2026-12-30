@@ -117,6 +117,11 @@ struct CompanionFile {
 // by. A DraftHead is nothing but the prediction blocks of a model of the same architecture.
 bool companion_fits(CompanionKind kind, const GgufHeaderFacts & model, const GgufHeaderFacts & file);
 
+// Whether `file` is a draft, of either kind, that the headers prove was made for another model than `model`:
+// another vocabulary or width, another architecture's head, a layer read past the model's blocks. False where
+// either header cannot say (a missing file, a file that is no draft), so the load says what is wrong with it.
+bool draft_of_another(const GgufHeaderFacts & model, const GgufHeaderFacts & file);
+
 // The file of `folder` a load uses with nothing named, or "" when none does. A draft: the one that
 // fits; several are the person's choice, and a model that carries its own head needs no head file. The
 // plan weighs what is found beside the model's own head and no draft (docs/hardware-planning.md). A

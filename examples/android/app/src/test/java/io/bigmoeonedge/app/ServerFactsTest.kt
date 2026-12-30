@@ -11,6 +11,7 @@ import io.bigmoeonedge.app.data.summaryFields
 import io.bigmoeonedge.app.engine.ModelInfo
 import io.bigmoeonedge.app.engine.ModelsList
 import io.bigmoeonedge.app.engine.ParamSpec
+import io.bigmoeonedge.app.engine.shortValue
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -160,5 +161,34 @@ class ServerFactsTest {
         } finally {
             csv.delete()
         }
+    }
+
+    @Test
+    fun aLongSettingValueIsCutShort() {
+        assertEquals("x".repeat(120), shortValue("x".repeat(120)))
+        assertEquals("x".repeat(119) + "…", shortValue("x".repeat(121)))
+    }
+
+    @Test
+    fun runEntryParsesNonDefaultSettingsAndFallsBackToChanged() {
+        val runs = io.bigmoeonedge.app.engine.RunEntry.list(
+            JSONObject(
+                """{"runs":[
+                  {"id":"2","model":"a.gguf","started":10,"auto":true,"sentence":"Streams","tokens":64,"cache_hit_pct":81.5,
+                   "changed":[{"key":"ctx-size","label":"Context","value_text":"8192"}],
+                   "non_default":[{"key":"cache-mb","label":"Cache","value_text":"4.0 GiB","default_text":"0","source":"plan"}]},
+                  {"id":"1","model":"b.gguf","started":5,"auto":false,
+                   "changed":[{"key":"temp","label":"Temperature","value_text":"0.7"}]}
+                ]}""",
+            ),
+        )
+        assertEquals(2, runs.size)
+        assertEquals("Streams", runs[0].sentence)
+        assertEquals(64, runs[0].tokens)
+        assertEquals(81.5, runs[0].cacheHitPct, 1e-9)
+        assertEquals("cache-mb", runs[0].effectiveSettings.single().key)
+        assertEquals("plan", runs[0].effectiveSettings.single().source)
+        assertEquals("temp", runs[1].effectiveSettings.single().key)
+        assertEquals("user", runs[1].effectiveSettings.single().source)
     }
 }

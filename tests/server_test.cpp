@@ -1255,6 +1255,25 @@ static void plan_layer_model_tests() {
     std::filesystem::remove(path);
 }
 
+// What a kept run says of its settings (#975).
+static void run_details_tests() {
+    // value_text redacts local directories on path/companion parameters.
+    check(value_text(Decision{"mtp-head", "/secret/dir/head.gguf", Source::Derived, "", ""}) == "head.gguf" &&
+              value_text(Decision{"mmproj", "/secret/dir/mmproj.gguf", Source::Derived, "", ""}) == "mmproj.gguf" &&
+              value_text(Decision{"lora", "/secret/dir/adapter.gguf", Source::Derived, "", ""}) == "adapter.gguf",
+          "value_text returns filename only for path and companion parameters");
+
+    // RunLog persists cache_hit_pct from measured().
+    {
+        RunLog log;
+        log.begin({{"model", "a.gguf"}, {"path", "/m/a.gguf"}});
+        log.measured("/m/a.gguf", {{"s_per_token", 0.05}, {"tokens", 64}, {"cache_hit_pct", 82.5}},
+                     RunLog::Keep::when_read);
+        check(std::abs(log.list()[0].value("cache_hit_pct", -1.0) - 82.5) < 1e-9,
+              "runs: cache_hit_pct is recorded from last turn");
+    }
+}
+
 static void json_tests() {
     std::string s;
     check(value_to_param_string(json(true), s) && s == "true", "bool to parameter string");
@@ -2188,6 +2207,15 @@ static void model_files_tests() {
         no_vocab.n_vocab = 0;
         check(companion_for(CompanionKind::Drafter, no_vocab, {real}).empty(),
               "drafter pairing: a model without a vocabulary to check pairs none");
+        // Another model's draft is left out of a load; what the headers cannot settle is not.
+        check(draft_of_another(target, other_vocab) && draft_of_another(target, other_width) &&
+                  draft_of_another(target, too_deep),
+              "draft of another: another vocabulary, another width, a layer the model does not have");
+        check(!draft_of_another(target, real.header) && !draft_of_another(target, head),
+              "draft of another: this model's drafter is not, nor its head, whichever setting names it");
+        check(!draft_of_another(target, GgufHeaderFacts{}) && !draft_of_another(no_vocab, real.header) &&
+                  !draft_of_another(target, target),
+              "draft of another: a file that is missing, or no draft, is left for the load to refuse");
         // A prediction head in a file of its own: the same vocabulary and width, the same architecture.
         const CompanionFile head_file{"/m/head.gguf", head};
         check(companion_for(CompanionKind::DraftHead, target, {head_file, real}) == head_file.path,
@@ -4713,6 +4741,7 @@ int main() {
     settings_tests();
     planning_config_tests();
     plan_layer_model_tests();
+    run_details_tests();
     json_tests();
     access_tests();
     llama_compat_tests();

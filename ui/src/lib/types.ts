@@ -258,6 +258,17 @@ export interface ModelFacts {
   size_text: string;
 }
 
+/** One non-default or operator-pinned setting that a run used (`GET /api/runs`). */
+export interface RunSetting {
+  key: string;
+  label: string;
+  group?: string;
+  group_label?: string;
+  value_text: string;
+  default_text?: string;
+  source?: 'user' | 'plan' | 'auto' | 'launch' | (string & {});
+}
+
 /** One run this server made (`GET /api/runs`). */
 export interface RunEntry {
   /** What `POST /api/runs/load` takes (absent from an older server). */
@@ -269,7 +280,9 @@ export interface RunEntry {
   predicted_tok_s?: number;
   measured_tok_s: number;
   tokens: number;
+  cache_hit_pct?: number;
   changed: { key: string; label: string; value_text: string }[];
+  non_default?: RunSetting[];
   /** The run the loaded model is. */
   current?: boolean;
   /** Its model's file is still there, so it can be loaded again. */

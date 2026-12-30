@@ -110,7 +110,7 @@ struct App {
     void keep_check(const std::string & id, const json & facts);
 
     // A run begins: what it is and how it was set up, kept for GET /api/runs and for loading it again.
-    void log_run_start(const RunConfig & requested);
+    void log_run_start(const RunConfig & requested, const RunConfig & effective);
 
     // Load the run `run` (RunLog::find) again as it was, without measuring anything: its settings set
     // again (the operator's values it ran with, those set since dropped; what the server was launched

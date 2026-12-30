@@ -3,7 +3,7 @@
 // orders what fits. Pure, over the API's shapes: every word comes from the server or the dictionary.
 import { modelTitle } from './modelName';
 import { groupCards, inForm, onMachine, settable } from './schema';
-import type { CatalogCheck, DevicePicture, ParamSpec, PlanAvailable, PlanDecision, PlanDevice, PlanMemoryPool, PlanMemoryRow } from './types';
+import type { CatalogCheck, DevicePicture, ParamSpec, PlanAvailable, PlanDecision, PlanDevice, PlanMemoryPool, PlanMemoryRow, RunEntry, RunSetting } from './types';
 
 /** A part of the machine's memory bar. `kind` picks the colour; `label` is the server's word or the dictionary's. */
 export interface BandPart {
@@ -198,6 +198,17 @@ export interface AdvisorRow {
   tone: string;
   /** The server's word: it runs here at a reader's pace or faster (`verdict.good_here`). */
   good: boolean;
+}
+
+/** The non-default settings a run recorded (`non_default` when present, else `changed` as user-set). */
+export function runSettings(r: RunEntry): RunSetting[] {
+  if (r.non_default) return r.non_default;
+  return r.changed.map((c) => ({ ...c, source: 'user' as const }));
+}
+
+/** A setting's value in a list: a long one (where a plan puts each tensor runs to thousands of characters) cut short. */
+export function shortValue(text: string, max = 120): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 /** The reader's pace the server judged by (`estimate.reading_tok_s`), null where nothing was priced. */

@@ -6,6 +6,25 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **A run says what it ran with** (#975). Each of the last runs (Models, Plan) has a Details button on the web,
+  Android and iOS UIs: every setting the model opened with that is not the default, beside the default, and who
+  chose it (you, the plan, a launch flag, the server's own rules). `GET /api/runs` carries it as `non_default`, with
+  the answer's `cache_hit_pct`, and keeps 24 runs instead of 12. A value past 120 characters is cut short in the
+  list; the web UI shows it whole on hover.
+
+### Fixed
+- **A draft file named for another model no longer stops a load** (#975). Settings are one set for every model, so
+  the draft model or the draft head chosen for one went to the next, which refused to load. A draft file whose header
+  proves it another model's (its vocabulary, width, architecture or layers) is now left out, as a projector or an
+  adapter is, and the settings say so (`unmet`); a missing file is still refused by name.
+- **The list of runs shows a file by its name** (#975): a projector, adapter or draft file a person set was listed
+  with its folder.
+- **On Android, buttons no longer squeeze the text they stand beside.** In the last runs, with Details added, the
+  model's name had no width left and its date broke at every letter. On every screen a button now goes under its text
+  when the text would keep less than half the width, and several buttons take wrapping lines of their own, whatever
+  the screen's width or the type's size. The Details button itself read `machine.runs.details` on Android and iOS:
+  `scripts/words.py` missed a word picked inside the call, and its check now fails on one.
 ### Fixed
 - **Live decode speed, bandwidth and wait metrics now agree with the answer average under speculative decoding** (#973).
   When a verify decode confirmed several tokens (`mtp_batch > 1`), the web, Android and iOS UIs divided one token by
