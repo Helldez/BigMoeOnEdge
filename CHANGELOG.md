@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **A dense model that does not quite fit the card puts more of its layers there** (#981). Its graph kept 8192
+  tokens a pass, and at a long context the buffers took the room of most layers. The plan now asks the capacity
+  fitter at narrower widths and takes one where a request is priced faster by 10%, counting what each extra pass
+  of a prompt copies to the card. Measured on an 8 GB card against 0.60.0: a 12B model at a 16384 context answers
+  at 13.0 tok/s instead of 3.8 with the same prompt time, and a 30B one at 131072 at 1.7 instead of 1.4. A model
+  far larger than the card, one whole on it and a width set by hand are unchanged.
+
 ## [0.61.0] - 2026-12-30
 
 ### Added

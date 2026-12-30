@@ -434,6 +434,10 @@ bool declines_residency(Planning & s);
 // rule_graph_width.cpp
 bool card_holds_model(const Planning & s);
 void choose_graph_width(Planning & s);
+// What a request takes on a dense model split between cards and the host as `pl` places it, in seconds;
+// 0 where a rate it is priced from was not measured.
+double
+dense_split_seconds(const Placement & pl, const HardwareProfile & hw, const ModelProfile & m, const RequestMix & mix);
 uint32_t prefill_width_bound(const Planning & s);
 void bound_prefill_width(Planning & s);
 void cap_failed_width(Plan & p, const ModelProfile & model, const PlanRequest & req);

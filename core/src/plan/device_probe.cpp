@@ -364,6 +364,13 @@ void probe_device_costs(HardwareProfile & hw, const ModelProfile & model) {
             }
             d.upload_gibs = median_rate(mapped);
             d.upload_host_buffer_gibs = median_rate(own);
+        } else if (d.has_own_memory() && !model.is_moe) {
+            // A dense model's blocks left on the host are copied here once a pass of a prompt, a tensor at
+            // a time from the model's pages (dense_split_seconds).
+            std::vector<double> mapped;
+            for (int r = 0; r < k_upload_rounds; ++r)
+                mapped.push_back(measure_upload(dev, k_upload_buffer, false));
+            d.upload_gibs = median_rate(mapped);
         }
         if (d.has_own_memory() && expert > 0) {
             // At the thread count the host's own matmul was fastest at, the one a decode starts from.

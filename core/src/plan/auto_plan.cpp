@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <thread>
 
@@ -114,6 +115,59 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
                     now.width_narrow = trial.width_narrow;
                 }
             }
+        }
+    }
+    // A dense model the cards hold a part of: the graph's buffers there take the room of whole blocks, so
+    // the fitter is asked at each halving of the width and each is priced on a request
+    // (dense_split_seconds). Taken is the widest one no other beats by the margin every side has to win
+    // by: of widths a request takes about as long on, the widest reads a long prompt soonest. A model far
+    // larger than the card, which wins a block or two and copies the rest once more for each pass, keeps
+    // the wide graph. Measured on an 8 GB card behind PCIe 3 x8 with a 12B model at a 131072
+    // context: 8192 tokens wide placed 10 of 48 layers, read a 23.9k-token prompt in 28.7 s and decoded at
+    // 2.2 tok/s; 1024 placed 32, 27.4 s and 7.1 tok/s.
+    // dt:plan.layout.dense
+    else if (plan.regime == Regime::NotMoe && !req.is_pinned("ubatch") && placement.fitted &&
+             !placement.shared_memory_placement && layer_slots(placement.n_gpu_layers, model).host_blocks() > 0) {
+        const PlannerPolicy pol = PlannerPolicy::defaults();
+        const plan_rules::RequestMix mix = plan_rules::request_mix(model.knobs, pol, 0);
+        const uint32_t floor_w = std::max(pol.ubatch_min, (uint32_t) cfg.graph_width_floor());
+        const double wide_s = plan_rules::dense_split_seconds(placement, hw, model, mix);
+        std::vector<std::pair<const Placement *, double>> asked = {{&placement, wide_s}}; // widest first
+        double least_s = wide_s;
+        for (uint32_t w = placement.compute_width / 2; wide_s > 0.0 && w >= floor_w; w /= 2) {
+            const Placement & at = fitted_at(facts, cfg, model, w, "auto-probe-dense");
+            if (!at.fitted) break;
+            asked.emplace_back(&at, plan_rules::dense_split_seconds(at, hw, model, mix));
+            least_s = std::min(least_s, asked.back().second);
+        }
+        const Placement * best = &placement;
+        double best_s = wide_s;
+        for (const auto & [at, seconds] : asked)
+            if (!challenger_wins(SideCost{seconds}, SideCost{least_s}, (double) pol.min_backend_win)) {
+                best = at;
+                best_s = seconds;
+                break;
+            }
+        if (best != &placement) {
+            RunConfig narrow = cfg;
+            narrow.n_ubatch = (int) best->compute_width;
+            plan = plan_run(narrow, hw, model, *best, req);
+            const auto layers = [&](const Placement & at) {
+                const LayerSlots slots = layer_slots(at.n_gpu_layers, model);
+                return std::to_string(slots.n_layer - slots.host_blocks());
+            };
+            const std::string w = std::to_string(best->compute_width);
+            char priced[160];
+            std::snprintf(priced, sizeof priced,
+                          "a request of %.0f prompt tokens and %.0f decoded is priced at %.0f s against %.0f",
+                          mix.prompt, mix.gen, best_s, wide_s);
+            plan_rules::restate(plan, "ubatch", w, Source::Derived,
+                                w + " tokens per pass: more of the model fits on the device than with a wider one.",
+                                "the devices hold a part of this model: " + layers(*best) + " of " +
+                                    std::to_string(model.n_layer) + " layers at this width and " + layers(placement) +
+                                    " at " + std::to_string(placement.compute_width) +
+                                    ", whose buffers take their room; " + priced + " (" + mix.words() + "). " +
+                                    flag_spelling("ubatch") + " sets it by hand");
         }
     }
     // Every layer on a device of its own and the experts still on the host, behind a device cache: a

@@ -1366,6 +1366,80 @@ int main() {
                   on_card.config.n_gpu_layers == placed.n_gpu_layers && on_card.config.device_split.size() == 1 &&
                   on_card.config.device_split[0].first == "discrete" && on_card.config.n_ctx == 8192,
               "dense model, placed by the fitter: the placement is applied, streaming stays off");
+        // Split between a card and the host, the width is the one a request takes least time on: room for
+        // more blocks against one more copy of the rest for every pass (#981).
+        {
+            HardwareProfile card = desktop();
+            ComputeDevice d;
+            d.name = "discrete";
+            d.usable = Tri::Yes;
+            d.shares_host_memory = Tri::No;
+            d.memory_total = d.memory_free = 8 * GiB;
+            d.memory_bandwidth_gibs = 300.0;
+            d.upload_gibs = 3.0;
+            card.devices = {d};
+            card.host_bandwidth_gibs = 38.0;
+            RunConfig cfg = base_cfg();
+            cfg.n_ctx = 131072;
+            // `dense_gib` of blocks, all alike, and the layers the fitter places at each width.
+            const auto planned = [&](uint32_t n_layer, uint64_t dense_gib,
+                                     const std::vector<std::pair<uint32_t, int>> & layers_at, const PlanRequest & req,
+                                     const HardwareProfile & hw) {
+                AutoPlan facts;
+                facts.hw = hw;
+                facts.model = dense;
+                facts.model.n_layer = n_layer;
+                facts.model.dense_bytes = facts.model.file_bytes = dense_gib * GiB;
+                facts.model.layer_dense_bytes.assign(n_layer, dense_gib * GiB / n_layer);
+                for (GroupDemand & g : facts.model.groups)
+                    g = {};
+                for (const auto & at : layers_at) {
+                    Placement q = placed;
+                    q.n_ctx = 131072;
+                    q.compute_width = at.first;
+                    q.n_gpu_layers = at.second;
+                    q.device_split.clear();
+                    if (at.second > 0) q.device_split = {{"discrete", (uint32_t) at.second}};
+                    AutoPlan::FitKey key;
+                    key.width = at.first;
+                    key.n_ctx = (uint32_t) cfg.n_ctx;
+                    key.type_k = cfg.cache_type_k;
+                    key.type_v = cfg.cache_type_v;
+                    facts.placement_at_width[key] = q;
+                    if (at.first == 8192) facts.placement = q;
+                }
+                return replan(facts, cfg, req, facts.model.knobs);
+            };
+            const std::vector<std::pair<uint32_t, int>> near_fit = {
+                {8192, 10}, {4096, 22}, {2048, 29}, {1024, 32}, {512, 34}};
+            const std::vector<std::pair<uint32_t, int>> far = {{8192, 2}, {4096, 4}, {2048, 6}, {1024, 7}, {512, 8}};
+            const Plan near_plan = planned(48, 7, near_fit, PlanRequest{}, card);
+            const Decision * w = find(near_plan, "ubatch");
+            check(near_plan.config.n_ubatch > 0 && near_plan.config.n_ubatch < 8192 &&
+                      near_plan.config.n_gpu_layers >= 29 && w && validate(near_plan.config).ok,
+                  "dense split, nearly fits: narrower, with the layers placed at that width",
+                  std::to_string(near_plan.config.n_ubatch) + ", " + std::to_string(near_plan.config.n_gpu_layers) +
+                      (w ? ": " + w->reason : ", no decision"));
+            // One more layer at each halving below 2048 is within the margin: the widest of those is taken.
+            const Plan level =
+                planned(48, 7, {{8192, 10}, {4096, 22}, {2048, 40}, {1024, 41}, {512, 42}}, PlanRequest{}, card);
+            check(level.config.n_ubatch == 2048, "dense split, widths about as fast: the widest of them",
+                  std::to_string(level.config.n_ubatch));
+            const Plan far_plan = planned(80, 40, far, PlanRequest{}, card);
+            check(far_plan.config.n_gpu_layers == 2 && !find(far_plan, "ubatch"),
+                  "dense split, far larger than the card: the wide graph stands",
+                  std::to_string(far_plan.config.n_ubatch) + ", " + std::to_string(far_plan.config.n_gpu_layers));
+            PlanRequest typed;
+            typed.pinned = {"ubatch"};
+            check(planned(48, 7, near_fit, typed, card).config.n_gpu_layers == 10,
+                  "dense split: a width typed by hand stands");
+            check(planned(48, 7, {{8192, -1}, {4096, -1}}, PlanRequest{}, card).config.n_ubatch == cfg.n_ubatch,
+                  "dense, whole on the card: the width stands");
+            HardwareProfile unmeasured = card;
+            unmeasured.devices[0].upload_gibs = 0.0;
+            check(planned(48, 7, near_fit, PlanRequest{}, unmeasured).config.n_gpu_layers == 10,
+                  "dense split, the copy to the card not measured: the width stands");
+        }
         PlanRequest ctx_pinned;
         ctx_pinned.pinned = {"ctx-size"};
         RunConfig ctx_cfg = base_cfg();

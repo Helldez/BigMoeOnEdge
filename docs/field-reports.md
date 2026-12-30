@@ -218,6 +218,20 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### A dense model that almost fits the card gets only a few layers on it (#981)
+
+- **Seen on** a release up to 0.60.0, Windows: an 8 GB card, 32 GB of RAM, a 12B dense model in UD-Q4_K_XL (6.9 GiB).
+  7 layers on the card with CUDA and 10 with Vulkan, 4.3 and 3.7 tok/s; 28 layers set by hand gave 7.0 and 6.0.
+- **How to recognise it.** The model has no experts, the card holds only a part of it, "Batch width" is on
+  automatic and the context is long.
+- **Cause.** The width of the graph was weighed against the card's memory only for models with experts, so
+  a dense one reserved its buffers for passes of 8192 tokens, and the layers got what was left. Confirmed on a Linux
+  machine with an 8 GB card and the same file: 10 layers at a 131072 context, 3.7 GiB of buffers. The
+  reporter's own context is not known yet.
+- **Fixed in** the release after 0.61.0: a dense model split with a card takes the width a request is priced fastest at.
+- **On 0.61.0 and earlier**, set Settings, advanced, "Batch width" (`--ubatch`) to 1024 and load the model again: 32 layers there,
+  the same prompt speed and 7.6 tok/s against 3.1.
+
 ### Connect refuses an agent's YAML settings, or leaves them unreadable (#966)
 
 - **Seen on** 0.59.0, Windows, Oh My Pi. The same code is in 0.54.0 to 0.60.0 and on every system, for the agents

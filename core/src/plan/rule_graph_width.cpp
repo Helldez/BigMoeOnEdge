@@ -414,6 +414,32 @@ void choose_graph_width(Planning & s) {
                image_floor + images + " " + flag_spelling("ubatch") + " sets it by hand");
 }
 
+// A dense model split between cards and the host, on one request. A prompt's pass copies the weights of
+// every block left on the host to the card that computes it, so its copies are those bytes once a pass;
+// a decoded token reads them at the host's rate and the rest at the card's. A graph's width moves both
+// ways: narrower, its buffers leave room for more blocks, and a prompt takes more passes. The passes are
+// not rounded up, which errs for the wide graph, and the pass's own compute is left out, as no width
+// changes how many tokens it computes.
+double
+dense_split_seconds(const Placement & pl, const HardwareProfile & hw, const ModelProfile & m, const RequestMix & mix) {
+    double upload = 0.0, device = 0.0; // the slowest card that may hold a part
+    for (const ComputeDevice & d : hw.devices) {
+        if (d.is_cpu || !d.has_own_memory() || d.usable == Tri::No) continue;
+        const double up = d.effective_upload_gibs(), rate = dense_rates(hw, d).device;
+        if (up <= 0.0 || rate <= 0.0) return 0.0;
+        upload = upload > 0.0 ? std::min(upload, up) : up;
+        device = device > 0.0 ? std::min(device, rate) : rate;
+    }
+    const double host = hw.host_dense_rate();
+    if (upload <= 0.0 || host <= 0.0 || pl.compute_width == 0) return 0.0;
+    // The embedding table is read a row at a time wherever it is: no part of either.
+    const HostDense on_host = host_dense_of(m, layer_slots(pl.n_gpu_layers, m));
+    const double host_gib = units::to_gib((double) (on_host.bytes - on_host.tables));
+    const double device_gib = units::to_gib((double) (m.dense_bytes - std::min(m.dense_bytes, on_host.bytes)));
+    return mix.prompt / (double) pl.compute_width * host_gib / upload +
+           mix.gen * (host_gib / host + device_gib / device);
+}
+
 // A prefill device the plan armed computes every prompt's pass, as wide as the graph: held to the
 // device's bound like any device that computes the graph (#533). The width rule ran before the device
 // was chosen, so a graph it left wider is narrowed here; narrower only gives memory back.

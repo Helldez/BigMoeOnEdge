@@ -1051,6 +1051,7 @@ flowchart TD
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
     plan_fit_host_only["<b>plan.fit.host-only</b><br/>A run on the cores is fitted on the cores"]
     plan_layout_narrow["<b>plan.layout.narrow</b><br/>Re-place at the narrower width the plan chose"]
+    plan_layout_dense["<b>plan.layout.dense</b><br/>A dense model split with a card: the width a request takes least time on"]
     plan_layout_whole["<b>plan.layout.whole</b><br/>Narrow the graph until the whole model fits the device"]
     plan_layout_draft["<b>plan.layout.draft</b><br/>Place again with the draft the rules armed"]
     plan_give_way["<b>plan.give-way</b><br/>Shrink checkpoints, then context, until the cache holds one token cycle"]
@@ -1152,7 +1153,8 @@ flowchart TD
     plan_facts_backend_variant -.-> plan_facts_backends
     plan_facts_backends -.-> plan_fit_host_only
     plan_fit_host_only -.-> plan_layout_narrow
-    plan_layout_narrow -.-> plan_layout_whole
+    plan_layout_narrow -.-> plan_layout_dense
+    plan_layout_dense -.-> plan_layout_whole
     plan_layout_whole -.-> plan_layout_draft
     plan_layout_draft -.-> plan_give_way
     plan_give_way -.-> plan_prior_curve
@@ -1344,6 +1346,17 @@ flowchart TD
 - not fitted → the first plan stands.
 - Either way the plan handed to the load times one side (`one_trial_a_load`, in validate()'s order:
   device tier, graph width, shared-memory device, draft, the experts' copy), its fallback too.
+
+#### `plan.layout.dense` — A dense model split with a card: the width a request takes least time on
+- parent: —
+- code: `core/src/plan/auto_plan.cpp` · `plan_layout`
+- condition: `else if (plan.regime == Regime::NotMoe && !req.is_pinned("ubatch") && placement.fitted &&`
+- It runs when some layer stays on the host. The fitter is asked at each halving of the width, down to
+  `max(512, image floor)`, and each placement is priced on the request mix (`dense_split_seconds`): the
+  host's layers copied to the card once a pass of the prompt, and every weight read once a decoded token.
+- The widest width no other beats by 10% is taken: a narrower one → re-plan there, with `ubatch`
+  Derived.
+- The probed width is, or a rate was not measured → the wide graph, as placed first.
 
 #### `plan.layout.whole` — Narrow the graph until the whole model fits the device
 - parent: —
