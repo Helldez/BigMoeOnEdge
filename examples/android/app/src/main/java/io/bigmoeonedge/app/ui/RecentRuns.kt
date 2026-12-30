@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.bigmoeonedge.app.data.tokSText
@@ -51,11 +52,20 @@ internal fun RecentRuns(onFailure: (String) -> Unit = {}) {
             val expanded = openId == key
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.model, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(stamp.format(Date(r.started * 1000)), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text(r.model, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     StatusBadgeSmall(if (r.auto) Words.t("machine.runs.auto") else Words.t("machine.runs.manual"), if (r.auto) okColor() else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(stamp.format(Date(r.started * 1000)), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val expected = if (r.predictedTokS > 0) tokSText(r.predictedTokS) else "-"
+                val measured = if (r.measuredTokS > 0) tokSText(r.measuredTokS) else "-"
+                val pace = if (r.predictedTokS > 0 && r.measuredTokS > 0) ((r.measuredTokS / r.predictedTokS - 1) * 100).roundToInt() else null
+                Text(
+                    "${Words.t("machine.runs.expected")} $expected, ${Words.t("machine.runs.measured")} $measured" +
+                        (pace?.let { " (${if (it >= 0) "+" else ""}$it%)" } ?: ""),
+                    style = FigureStyle, fontSize = 12.sp,
+                )
+                if (r.changed.isNotEmpty()) Text(r.changed.joinToString(", ") { "${it.label}: ${shortValue(it.valueText)}" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Actions {
                     TextButton(
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         onClick = { openId = if (expanded) "" else key },
@@ -78,15 +88,6 @@ internal fun RecentRuns(onFailure: (String) -> Unit = {}) {
                         r.id.isNotEmpty() -> StatusBadgeSmall(Words.t("machine.runs.gone"), MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                val expected = if (r.predictedTokS > 0) tokSText(r.predictedTokS) else "-"
-                val measured = if (r.measuredTokS > 0) tokSText(r.measuredTokS) else "-"
-                val pace = if (r.predictedTokS > 0 && r.measuredTokS > 0) ((r.measuredTokS / r.predictedTokS - 1) * 100).roundToInt() else null
-                Text(
-                    "${Words.t("machine.runs.expected")} $expected, ${Words.t("machine.runs.measured")} $measured" +
-                        (pace?.let { " (${if (it >= 0) "+" else ""}$it%)" } ?: ""),
-                    style = FigureStyle, fontSize = 12.sp,
-                )
-                if (r.changed.isNotEmpty()) Text(r.changed.joinToString(", ") { "${it.label}: ${shortValue(it.valueText)}" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (expanded) {
                     val details = r.effectiveSettings
                     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -139,8 +139,7 @@ fun SettingsScreen(
             }
             if (cfg != null && engine.ready && (cfg.reloadRequired || cfg.reloadKeys.isNotEmpty())) {
                 ElevatedCard(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(Words.t("settings.reloadNeeded"), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    TextWithAction(Modifier.padding(12.dp), text = { Text(Words.t("settings.reloadNeeded"), fontSize = 13.sp) }) {
                         TextButton(
                             shape = Corner, enabled = cfg.valid,
                             onClick = { scope.launch { Engine.load(null).onFailure { snackbar.showSnackbar(failed(Words.t("settings.reloadFailed"), it)) } } },
@@ -357,8 +356,7 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
             if (port == null && lan.isNotEmpty()) Hint("The engine is starting; its address appears once it listens.")
             if (port != null) lan.forEach { ip ->
                 val address = LanAddress.address(ip, port)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(address, fontFamily = MonoFont, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                TextWithAction(text = { Text(address, fontFamily = MonoFont, fontSize = 15.sp) }) {
                     TextButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString(address)) }) { Text("Copy") }
                 }
             }
@@ -374,7 +372,7 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
             (if (showKey) key else "•".repeat(key.length)).chunked(4).joinToString(" "),
             fontFamily = MonoFont, fontSize = 15.sp, modifier = Modifier.fillMaxWidth(),
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Actions {
             TextButton(shape = Corner, onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") }
             TextButton(shape = Corner, onClick = { clipboard.setText(AnnotatedString(key)) }) { Text("Copy") }
             TextButton(shape = Corner, onClick = { key = AppPrefs.regenerateApiKey(context); Engine.restart(context) }) { Text("New key") }
@@ -385,8 +383,7 @@ private fun ShareSection(open: Boolean, onOpen: (Boolean) -> Unit, port: Int?, c
         // Where the clients are switched on, what they need: said here whether or not the status
         // line's warning was dismissed.
         if (ctx?.short == true) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(ctx.text(), fontSize = 12.sp, color = warnColor(), modifier = Modifier.weight(1f))
+            TextWithAction(text = { Text(ctx.text(), fontSize = 12.sp, color = warnColor()) }) {
                 TextButton(shape = Corner, onClick = { onRaise(ctx.key) }) { Text("Raise ${ctx.label}") }
             }
         }
@@ -451,15 +448,14 @@ private fun Updates(serverUp: Boolean) {
     BmoeCard(padding = 12.dp) {
         Text("Updates", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
         val i = info
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f)) {
-                if (i == null) {
-                    Hint("Nothing checks in the background. Check when you want to.")
-                } else {
-                    Text("This is version ${i.current}", fontSize = 13.sp)
-                    Text(if (i.available) "Version ${i.latest} is available." else "It is the latest.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        TextWithAction(text = {
+            if (i == null) {
+                Hint("Nothing checks in the background. Check when you want to.")
+            } else {
+                Text("This is version ${i.current}", fontSize = 13.sp)
+                Text(if (i.available) "Version ${i.latest} is available." else "It is the latest.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }) {
             OutlinedButton(
                 shape = Corner,
                 enabled = serverUp && !checking,

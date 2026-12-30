@@ -20,6 +20,11 @@ Semantic Versioning.
   adapter is, and the settings say so (`unmet`); a missing file is still refused by name.
 - **The list of runs shows a file by its name** (#975): a projector, adapter or draft file a person set was listed
   with its folder.
+- **On Android, buttons no longer squeeze the text they stand beside.** In the last runs, with Details added, the
+  model's name had no width left and its date broke at every letter. On every screen a button now goes under its text
+  when the text would keep less than half the width, and several buttons take wrapping lines of their own, whatever
+  the screen's width or the type's size. The Details button itself read `machine.runs.details` on Android and iOS:
+  `scripts/words.py` missed a word picked inside the call, and its check now fails on one.
 
 ## [0.60.0] - 2026-12-25
 

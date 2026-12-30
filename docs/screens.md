@@ -696,7 +696,9 @@ under the words.
 - **No words in a narrow column.** A row's name and "?" stay on one line; a control that does not fit
   beside them goes under them whole, and every other word on the row (the command, a warning) has the
   row's full width. The Wizard's map and its "Why this plan" steps stand side by side only where each has
-  a line worth reading, and stack otherwise.
+  a line worth reading, and stack otherwise. On Android two shared pieces hold the rule for every
+  screen (`ui/Components.kt`): `TextWithAction`, a text whose one button goes under it when the text
+  would keep less than half the width, and `Actions`, several buttons on wrapping lines of their own.
 - **No Save button for the form.** A switch or a menu saves at once. A typed value saves by the
   check (Save on the web) beside the field, shown while the text differs from the saved value, by
   Enter or Done, or on leaving the field. Never on a pause: a pause saves a value still being typed
