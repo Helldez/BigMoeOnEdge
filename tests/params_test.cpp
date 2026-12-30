@@ -242,6 +242,7 @@ int main() {
                 [](const RunConfig & c) { return !c.spec.drafter_on_devices; });
     expect_flag({"--draft-device", "CUDA1"}, [](const RunConfig & c) { return c.spec.draft_device == "CUDA1"; });
     expect_flag({"--draft", "5"}, [](const RunConfig & c) { return c.spec.draft_max == 5; });
+    expect_flag({"--draft-graphs"}, [](const RunConfig & c) { return c.spec.draft_graphs; });
     expect_flag({"--mtp-p-min", "0.6"}, [](const RunConfig & c) { return c.spec.draft_p_min == 0.6f; });
     expect_flag({"--ngram-min-match", "4"}, [](const RunConfig & c) { return c.spec.ngram_min_match == 4; });
     expect_flag({"--ngram-max-match", "16"}, [](const RunConfig & c) { return c.spec.ngram_max_match == 16; });

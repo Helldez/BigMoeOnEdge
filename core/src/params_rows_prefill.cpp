@@ -307,6 +307,17 @@ void speculation_rows(std::vector<ParamDesc> & t) {
         t.push_back(d);
     }
     {
+        ParamDesc d = row("draft-graphs", "Draft graphs kept", G::Speculation, L::Experimental,
+                          "Keep one compute graph per width for the MTP head instead of rebuilding one every "
+                          "round. Set by the plan. Output unchanged.");
+        d.type = ParamType::Bool;
+        d.flag.clear();
+        d.switches = {{"--draft-graphs", "true"}, {"--no-draft-graphs", "false"}};
+        bind_bool(d, [](RunConfig & c) -> bool & { return c.spec.draft_graphs; });
+        guide(d, "Less work between guesses on a fast card.", "Uses a little less memory.");
+        t.push_back(d);
+    }
+    {
         ParamDesc d =
             row("mtp-p-min", "Draft confidence floor", G::Speculation, L::Advanced,
                 "Stop drafting when the best guess's probability falls below this. 0 always drafts the full width.");

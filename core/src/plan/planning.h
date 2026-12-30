@@ -514,6 +514,7 @@ drafting_rate(const RunConfig & c, const HardwareProfile & hw, const ModelProfil
 // The device tier's side at its measurement, as this run would serve it: drafting where the caller typed a
 // draft, or not. A plan made again with a draft of its own armed (price_draft_options) is no such run. 0 untimed.
 double tier_side_tps(const RunConfig & c, const PlanRequest & req, const MeasuredKnobs & mk, bool cache);
+void choose_draft_graphs(Plan & p, const ModelProfile & m, const PlanRequest & req, const PlannerPolicy & pol);
 
 // rule_cache_warm.cpp
 void choose_record_unstreamed(Plan & p, const ModelProfile & m, const PlanRequest & req);

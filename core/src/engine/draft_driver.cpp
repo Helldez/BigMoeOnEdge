@@ -40,6 +40,7 @@ llama_context_params
 draft_context_params(const DraftKind & kind, const SpecConfig & spec, const llama_context_params & target) {
     llama_context_params d = target;
     if (kind.is_head()) d.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
+    d.graph_per_width = kind.is_head() && spec.draft_graphs;
     // One device cache, the target's: a draft's own expert layer is served from the host, and a
     // second cache would take as much device memory again for a graph that routes one position.
     d.moe_cache_size = 0;

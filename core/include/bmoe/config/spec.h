@@ -74,6 +74,12 @@ struct SpecConfig {
     // at decode, a prompt chunk in pieces this wide at prefill (Session::open, and the placement
     // probe that fits it beside the target).
     static constexpr int draft_context_ubatch = 32;
+    // MTP only. The head's context keeps one compute graph per catch-up width, instead of one graph that
+    // is rebuilt on the host every round as the number of accepted tokens changes. Same tokens; it saves
+    // the rebuild and holds a small graph more per width. Nothing under a device expert cache of the
+    // context's own or several devices in a pipeline: llama.cpp keeps the one graph there.
+    // The planner sets it where the rebuild, measured here, is a share of a round worth saving.
+    bool draft_graphs = false;
 
     // MTP and drafter. Confidence floor for continuing to draft, as the head's own probability for the
     // token it is proposing. At 0 the head is asked for draft_max tokens unconditionally, however
