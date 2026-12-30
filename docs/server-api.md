@@ -1664,6 +1664,8 @@ and while a model loads, since the probes run on the engine's one thread it hold
 Each compute device beyond the host is first asked in a process of its own (the server started
 again with `--probe-device`), so a driver that ends the process it is used from marks the device
 unusable instead of ending the server; `--no-isolated-probes` runs them in-process.
+The storage is read every time here. An auto load instead takes what this server last measured on the
+same model file, while the file's size and modification time are unchanged; a new server measures afresh.
 
 ```json
 {"available": true, "model": "C:/models/Qwen3.6-35B-A3B-Q4_K_M.gguf",

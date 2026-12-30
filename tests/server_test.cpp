@@ -58,6 +58,7 @@
 #include "log_file.h"
 #include "service_spec.h"
 #include "settings_store.h"
+#include "storage_memo.h"
 #include "stream_keepalive.h"
 #include "sha256.h"
 #include "turn_queue.h"
@@ -3918,6 +3919,41 @@ static void calibration_tests() {
     check(log.calibration("held") == 0.25, "calibration: bounded, so odd turns do not reprice every model at will");
 }
 
+// The storage measurements an auto load may take instead of reading the drive again: only for the file
+// they were made on, as it was then.
+static void storage_memo_tests() {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "bmoe_server_test_memo.gguf";
+    const std::string file = path.u8string();
+    auto write = [&](const char * bytes) { std::ofstream(path, std::ios::binary) << bytes; };
+    auto rated = [](double mibs) {
+        StorageFacts f;
+        f.rate_curve.push_back({});
+        f.refault_mibs = mibs;
+        return f;
+    };
+    write("weights");
+    StorageMemo memo;
+    StorageFacts got;
+    check(!memo.recall(file, got), "storage memo: nothing kept, nothing recalled");
+    memo.keep(file, StorageFacts{});
+    check(!memo.recall(file, got), "storage memo: a probe that measured no rate is not kept");
+    memo.keep(file, rated(20.0));
+    check(memo.recall(file, got) && got.refault_mibs == 20.0 && got.rate_curve.size() == 1,
+          "storage memo: the same file gets the facts measured on it");
+    check(!memo.recall(file + ".other", got), "storage memo: another file gets none");
+    memo.keep(file, rated(30.0));
+    check(memo.recall(file, got) && got.refault_mibs == 30.0,
+          "storage memo: a new measurement takes the old one's place");
+    const auto measured_at = std::filesystem::last_write_time(path);
+    std::filesystem::last_write_time(path, measured_at + std::chrono::seconds(5));
+    check(!memo.recall(file, got), "storage memo: a file written since is measured again");
+    write("other weights");
+    std::filesystem::last_write_time(path, measured_at);
+    check(!memo.recall(file, got), "storage memo: a file of another size is measured again");
+    std::filesystem::remove(path);
+    check(!memo.recall(file, got), "storage memo: a file that is gone gets none");
+}
+
 // The runs outlive the process: kept in their file at each run and at each change of what one measured,
 // read back by the next server, capped, and served to clients without what loading one takes.
 static void run_log_tests() {
@@ -4656,6 +4692,7 @@ int main() {
     model_files_tests();
     hf_tests();
     calibration_tests();
+    storage_memo_tests();
     run_log_tests();
     load_notice_tests();
     header_facts_tests();

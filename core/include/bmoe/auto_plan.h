@@ -42,6 +42,11 @@ struct AutoPlanOptions {
     // knob the storage decides keeps its default as unprobed.
     bool probe_io = true;
 
+    // Storage facts the front-end already measured on this expert file (ModelProfile::expert_file),
+    // asked for just before the storage would be measured: true with `out` filled, and the drive is
+    // not read. How long such facts hold is the front-end's to say. Empty, or false: measure.
+    std::function<bool(const std::string & expert_file, StorageFacts & out)> known_storage;
+
     // Measure what this machine lets a process KEEP by holding memory until the kernel takes some
     // back (probe_headroom's active mode), instead of estimating it. Intrusive by nature - seconds
     // of real pressure on the machine - so it is never on unless a person asked for it.

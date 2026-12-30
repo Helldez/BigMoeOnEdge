@@ -1012,6 +1012,7 @@ flowchart TD
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_stop["<b>plan.facts.stop</b><br/>A cancelled measurement stops at a stage boundary"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
+    plan_facts_storage_known["<b>plan.facts.storage.known</b><br/>Storage facts the front-end already measured"]
     plan_facts_backend_probe["<b>plan.facts.backend-probe</b><br/>Check a backend module before entering its loader"]
     plan_facts_backend_variant["<b>plan.facts.backend-variant</b><br/>Pick a scored backend variant or the base module"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
@@ -1079,6 +1080,7 @@ flowchart TD
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
     plan_facts_isolated -->|"in the child"| plan_facts_isolated_alive
+    plan_facts_storage --> plan_facts_storage_known
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
@@ -1237,14 +1239,24 @@ flowchart TD
 #### `plan.facts.storage` — Measure the storage
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
-- condition: `if (opt.probe_io)`
-- yes → the probe measures, on the expert file:
+- condition: `if (opt.probe_io) {`
+- yes → the probe measures, on the expert file (unless `plan.facts.storage.known`):
   - the read rate per lane and slice;
   - whether direct I/O works;
   - whether the mapping serialises reads;
   - the refault rate.
 - no (`--no-probe-io`) → storage is unprobed, and the rules that need it keep their defaults.
-- The server always probes.
+- The server always probes, or takes what it measured itself.
+
+#### `plan.facts.storage.known` — Storage facts the front-end already measured
+- parent: `plan.facts.storage`
+- code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
+- condition: `if (opt.known_storage && opt.known_storage(file, known))`
+- yes → those facts are used and the drive is not read.
+- no → the probe measures.
+- The server answers yes on an auto load, for a file it measured while running whose size and
+  modification time have not changed (`server/storage_memo.h`). A plan a person asks for
+  (`GET /api/plan`) always measures, and its result replaces the kept one. `bmoe-cli` always measures.
 
 #### `plan.facts.backend-probe` — Check a backend module before entering its loader
 - parent: —
