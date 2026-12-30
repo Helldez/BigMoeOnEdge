@@ -191,4 +191,14 @@ class ServerFactsTest {
         assertEquals("temp", runs[1].effectiveSettings.single().key)
         assertEquals("user", runs[1].effectiveSettings.single().source)
     }
+
+    @Test
+    fun draftingIsInTheSpeedAndNotInTheCpuOccupancy() {
+        val t = Telemetry(computeThreads = 4, busyThreads = 4)
+        t.applyToken(JSONObject("""{"step":1,"wall_ms":150,"mtp_draft_ms":60,"cpu_ms":360,"mtp_batch":3}"""))
+        assertEquals(20.0, t.tokensPerSecond, 1e-9)
+        assertEquals(100.0, breakdown(t).cpuBusyPct, 1e-9)
+        t.applyDone(JSONObject("""{"tokens":3,"tok_s":20,"mtp_draft_s_tok":0.02,"cpu_s_tok":0.12}"""))
+        assertEquals(100.0, breakdown(t).cpuBusyPct, 1e-9)
+    }
 }

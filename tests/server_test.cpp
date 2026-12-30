@@ -1351,6 +1351,18 @@ static void llama_compat_tests() {
     check(t["cache_n"] == 50 && t["prompt_n"] == 30 && t["predicted_n"] == 30 && t["prompt_ms"] == 500.0 &&
               t["predicted_per_second"] == 15.0 && t["prompt_per_second"] == 60.0,
           "timings: the cached part of the prompt, and each phase's tokens, time and rate");
+    RunSummary drafted = s;
+    drafted.s_per_token = 2.0 / 30;
+    drafted.tokens_per_second = 15.0;
+    drafted.mtp_draft_s_per_token = 1.0 / 30;
+    TokenMetrics pass;
+    pass.wall_ms = 90;
+    pass.mtp_batch = 3;
+    pass.mtp_draft_ms = 60;
+    check(std::fabs(timings_json(drafted)["predicted_per_second"].get<double>() - 10.0) < 1e-9 &&
+              std::fabs(summary_json(drafted, false)["tok_s"].get<double>() - 10.0) < 1e-9 &&
+              token_json(pass)["wall_ms"] == 150.0 && token_json(pass)["mtp_draft_ms"] == 60.0,
+          "a speed the server states holds the drafting beside the decode, live and at the end");
     RunSummary empty;
     check(timings_json(empty)["predicted_per_second"] == 0.0 && timings_json(empty)["prompt_per_token_ms"] == 0.0,
           "timings of a turn with nothing timed are zeros, not a division by zero");

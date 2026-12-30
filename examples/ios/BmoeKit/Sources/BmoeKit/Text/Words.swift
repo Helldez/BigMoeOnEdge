@@ -74,6 +74,7 @@ public enum Words {
         "composer.send": "Send",
         "composer.stop": "Stop",
         "composer.think": "Thinking",
+        "composer.think.budget": "This model always thinks before it answers. Off cuts that short: faster, but hard questions may go worse.",
         "composer.think.hint": "Let the model think before it answers: slower, often better on hard questions.",
         "composer.think.off": "Thinking off",
         "context.dismiss": "Dismiss the context warning",

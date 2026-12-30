@@ -291,7 +291,8 @@ struct Script {
     int opened = 0;        // sessions opened
     int open_failures = 0; // opens made to fail
     int fail_next_opens = 0;
-    int plans = 0; // plans made
+    int plans = 0;                    // plans made
+    bool plan_reused_storage = false; // the last one was to take the drive's kept measurement
     int held_plan = 0;
     int released_plan = 0;
     int plan_gate_timeouts = 0;
@@ -476,9 +477,10 @@ int main() {
     };
     // A plan that names a side of the device tier, as one beside a card of its own does; its own value
     // `trial-device-cache` tells the plan as made from the other side's.
-    seams.plan = [&](const RunConfig & cfg) {
+    seams.plan = [&](const RunConfig & cfg, const PlanInputs & in) {
         std::unique_lock<std::mutex> lk(sc.m);
         const int serial = ++sc.plans;
+        sc.plan_reused_storage = in.storage && in.reuse_storage;
         const bool held = serial == sc.held_plan;
         sc.changed();
         // Deliberately ignore cancellation: acceptance must reject even a successful result from
@@ -607,6 +609,11 @@ int main() {
     // ── the model named at launch: planned once, and loaded on the plan as made ──
     check(wait_info(cli, ready) && opened() == 1 && plans() == 1,
           "the model named at launch is planned once and opened once");
+    const auto reused_storage = [&] {
+        std::lock_guard<std::mutex> lk(sc.m);
+        return sc.plan_reused_storage;
+    };
+    check(reused_storage(), "an auto load's plan takes what was measured on the model's drive already");
     check(config_value(cli, "trial-device-cache") == "1", "it runs the plan as made, the side it names included");
     check(
         sc.wait([&] { return sc.opened_warm == 3 && sc.opened_warm_first == ((3u << 16) | 7u) && sc.opened_warm_on; }),
@@ -885,6 +892,7 @@ int main() {
         check(measured.status == 200 && measured.body.value("available", false) &&
                   !measured.body.value("cancelled", false) && measured.body.value("script_plan", 0) == before + 1,
               why + ": a fresh standalone measurement succeeds");
+        check(!reused_storage(), why + ": a plan a person asks for reads the drive again");
         const json cached = get_json(cli, "/api/plan?cached=1");
         check(cached.value("cached", false) && cached.value("script_plan", 0) == before + 1 && plans() == before + 1,
               why + ": exactly that measurement replaces the cached plan");

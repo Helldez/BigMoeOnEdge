@@ -329,11 +329,9 @@ int main(int argc, char ** argv) {
                     (double) s.n_generated / (double) s.mtp_decodes, s.mtp_decodes, s.n_generated);
         // tok/s above counts decode time only, so drafting is time the caller waits that the
         // headline rate does not show. Print what it actually costs, and the rate that includes it.
-        const double eff =
-            s.s_per_token + s.mtp_draft_s_per_token > 0 ? 1.0 / (s.s_per_token + s.mtp_draft_s_per_token) : 0.0;
         std::printf("%s: drafting costs %.4f s/token on top of decode → %.2f tok/s effective "
                     "(vs %.2f reported)\n",
-                    src, s.mtp_draft_s_per_token, eff, s.tokens_per_second);
+                    src, s.mtp_draft_s_per_token, s.served_tokens_per_second(), s.tokens_per_second);
         // How often the source had anything to say. For the n-gram lookup this is the whole shape of
         // the result: the steps that did not draft ran at exactly the unspeculated cost, so a small
         // delta over baseline means something quite different at 10% coverage than at 90%.

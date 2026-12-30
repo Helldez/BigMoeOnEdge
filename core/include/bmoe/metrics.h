@@ -316,6 +316,12 @@ struct RunSummary {
     // that the headline rate does not show — compare it against s_per_token before believing a
     // speculated run is faster.
     double mtp_draft_s_per_token = 0.0;
+
+    // What a caller waits for a token, and the rate that makes: the decode and the drafting beside it.
+    // The figures above stay the decode's own, which is what a run is attributed and compared on.
+    double served_s_per_token() const { return s_per_token + mtp_draft_s_per_token; }
+    double served_tokens_per_second() const { return served_s_per_token() > 0 ? 1.0 / served_s_per_token() : 0.0; }
+    double served_seconds() const { return gen_seconds + mtp_draft_s_per_token * (double) n_generated; }
     // Flash MiB the drafting passes streamed, as a subset of moe_read_mib. The MTP block is a MoE
     // layer of its own, so the head has an I/O cost and not just a compute one. Subtracting this
     // from the run's total is what splits the growth in bytes/token under speculation into its two

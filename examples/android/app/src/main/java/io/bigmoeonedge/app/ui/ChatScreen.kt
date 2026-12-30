@@ -63,6 +63,7 @@ import io.bigmoeonedge.app.engine.ApiException
 import io.bigmoeonedge.app.engine.Decide
 import io.bigmoeonedge.app.engine.Decisions
 import io.bigmoeonedge.app.engine.Engine
+import io.bigmoeonedge.app.engine.ThinkingSwitch
 import io.bigmoeonedge.app.engine.contextWarning
 import io.bigmoeonedge.app.engine.planFigures
 import kotlinx.coroutines.Dispatchers
@@ -662,8 +663,9 @@ private fun Composer() {
                 !model.vision -> Words.t("composer.image.noVision")
                 else -> null
             }
-            val canThink = engine.ready && model != null && model.thinkCtl != "none"
-            val thinkDefault = engine.config?.value("think") != false
+            val thinkSwitch = if (engine.ready) ThinkingSwitch.of(model, engine.config) else null
+            val canThink = thinkSwitch != null
+            val thinkDefault = thinkSwitch?.default ?: false
             val thinking = think ?: thinkDefault
             // The sheet is the field's edge: the field itself draws none. It has the sheet's whole
             // width, with the controls on a line below, as the web and iOS composers lay it out: on a
@@ -701,7 +703,7 @@ private fun Composer() {
                                 text = {
                                     Column {
                                         Text(Words.t("composer.think"))
-                                        Text(Words.t("composer.think.hint"), style = MaterialTheme.typography.bodySmall, color = tokens.muted)
+                                        Text(if (thinkSwitch?.alwaysThinks == true) Words.t("composer.think.budget") else Words.t("composer.think.hint"), style = MaterialTheme.typography.bodySmall, color = tokens.muted)
                                     }
                                 },
                                 trailingIcon = { Switch(checked = thinking, onCheckedChange = null) },

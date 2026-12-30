@@ -194,6 +194,21 @@ data class PlanDecision(
     }
 }
 
+/**
+ * The composer's Thinking switch for the loaded model: where it starts, and whether the model reasons
+ * whatever it is told, so that Off cuts its reasoning short instead (`think_ctl` "none").
+ */
+data class ThinkingSwitch(val default: Boolean, val alwaysThinks: Boolean) {
+    companion object {
+        /** Null when there is nothing to switch: no model, or a server that cannot cut the reasoning short. */
+        fun of(model: ModelInfo?, config: ConfigState?): ThinkingSwitch? = when {
+            model == null -> null
+            model.thinkCtl != "none" -> ThinkingSwitch(config?.value("think") != false, alwaysThinks = false)
+            else -> config?.agentThink?.let { ThinkingSwitch(it, alwaysThinks = true) }
+        }
+    }
+}
+
 /** `GET /api/config`, and every `config` event: the values, and which of them the person set. */
 data class ConfigState(
     val values: Map<String, Any?>,
@@ -211,6 +226,8 @@ data class ConfigState(
     val flags: Map<String, String> = emptyMap(),
     /** The settings the plan could not follow, each with why and what runs instead. */
     val unmet: Map<String, String> = emptyMap(),
+    /** Whether the built-in agent thinks when a message does not say; null from a server that does not tell. */
+    val agentThink: Boolean? = null,
 ) {
     fun value(key: String): Any? = values[key]
     fun text(key: String): String = values[key]?.toString().orEmpty()
@@ -233,6 +250,7 @@ data class ConfigState(
                 launchKeys = strings("launch_keys").toSet(),
                 flags = words("flags"),
                 unmet = words("unmet"),
+                agentThink = if (o.isNull("agent_think")) null else o.optBoolean("agent_think"),
                 reloadKeys = strings("reload_keys"),
             )
         }

@@ -72,20 +72,6 @@ EffortLevels template_effort_levels(const common_chat_templates * tmpls);
 // rendering, so the caller answers a bad request instead of the template throwing mid-render.
 std::string effort_refusal(const std::string & effort, const EffortLevels & caps);
 
-// The level a turn goes on with: `effort`, or nothing where it is the person's setting
-// (GenerateRequest::effort_from_settings) and effort_refusal would refuse it. A setting is one for every
-// model, and a template that does not take it must not fail each turn; its own default holds instead.
-std::string settled_effort(const std::string & effort, bool from_settings, bool think, const EffortLevels & caps);
-
-// `render` with the level the turn goes on with (settled_effort). llama.cpp tries a template only on the levels
-// it knows, and a setting is free text: where the template raises on a saved level outside those tries, the turn is
-// rendered again without it. Any other throw is the caller's.
-common_chat_params render_with_effort(const std::string & effort,
-                                      bool from_settings,
-                                      bool think,
-                                      const EffortLevels & caps,
-                                      const std::function<common_chat_params(const std::string & effort)> & render);
-
 // The same answer after the template raised on a turn that passed `effort`: a level outside the
 // analyzer's tries and outside the levels the template renders is what it refused, said as the
 // refusal above instead of the template engine's trace. Empty when the level is not to blame.
@@ -104,15 +90,26 @@ bool build_turn_inputs(common_chat_templates_inputs & inputs,
                        ThinkControl ctl,
                        const std::string & effort = {});
 
+// How one turn asks for reasoning, once the request, the settings and the template have had their say.
 struct TurnThinking {
     bool think;
-    std::string effort;
+    std::string effort; // the level the template gets, empty for its own default
     int budget;
-    bool fallback;
+    bool fallback; // off was asked, and only the budget can do it
 };
 
 // Shared by generation and prompt preview. A grammar suppressing reasoning for a turn that
-// requested it is not a request for the budget fallback.
+// requested it is not a request for the budget fallback. A level that is the person's setting
+// (GenerateRequest::effort_from_settings) and that the template is known to raise on is left out: a
+// setting is one for every model, and must not fail each turn of one that does not take it.
 TurnThinking resolve_thinking(const GenerateRequest & req, ThinkControl ctl, const EffortLevels & caps);
+
+// `render` with the turn's level. llama.cpp tries a template only on the levels it knows, and a setting is
+// free text: where the template raises on a saved level outside those tries, the turn is rendered again
+// without it, and `thinking` says so. Any other throw is the caller's.
+common_chat_params render_with_effort(TurnThinking & thinking,
+                                      bool from_settings,
+                                      const EffortLevels & caps,
+                                      const std::function<common_chat_params(const std::string & effort)> & render);
 
 } // namespace bmoe::detail

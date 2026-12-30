@@ -101,17 +101,7 @@ int run_device_probe_child(const std::string & model_path, const std::string & d
     return 0;
 }
 
-PlanOutcome make_plan(const RunConfig & cfg,
-                      const std::vector<std::string> & pinned,
-                      bool isolated_probes,
-                      const PlanStepFn & on_step,
-                      const RoutingTrace * routing,
-                      const std::vector<MeasuredKnobs> * knobs,
-                      bool measure_knobs,
-                      const std::atomic<bool> * stop,
-                      const std::string & data_dir,
-                      StorageMemo * storage,
-                      bool measure_storage) {
+PlanOutcome make_plan(const RunConfig & cfg, const std::vector<std::string> & pinned, const PlanInputs & in) {
     PlanOutcome o;
     if (cfg.model_path.empty()) {
         o.error = "choose a model first: a plan is for one model on this machine";
@@ -119,7 +109,7 @@ PlanOutcome make_plan(const RunConfig & cfg,
     }
     PlanRequest req;
     req.pinned = pinned;
-    req.measure_knobs = measure_knobs;
+    req.measure_knobs = in.measure_knobs;
 
     // The probe order is core's (probe_and_plan), the one bmoe-cli --auto runs. What the server
     // decides: the storage is measured, the headroom only ever estimated - never the intrusive
@@ -129,38 +119,38 @@ PlanOutcome make_plan(const RunConfig & cfg,
     AutoPlanOptions opt;
     opt.probe_io = true;
     opt.probe_mem = false;
-    if (storage && !measure_storage)
-        opt.known_storage = [storage](const std::string & file, StorageFacts & out) {
-            return storage->recall(file, out);
+    if (in.storage && in.reuse_storage)
+        opt.known_storage = [memo = in.storage](const std::string & file, StorageFacts & out) {
+            return memo->recall(file, out);
         };
-    opt.routing = routing;
-    opt.knobs = knobs;
+    opt.routing = in.routing;
+    opt.knobs = in.knobs;
     // A person who cancels or unloads during the measuring: probe_and_plan reads it between stages
     // and returns a plan that declined, saying so (#746).
-    opt.stop = stop;
-    if (isolated_probes) {
+    opt.stop = in.stop;
+    if (in.isolated_probes) {
         const std::string model = cfg.model_path;
-        opt.isolated_probe_args = [model, data_dir](const std::string & dev) {
+        opt.isolated_probe_args = [model, data_dir = in.data_dir](const std::string & dev) {
             std::vector<std::string> args{"--probe-device", dev, "-m", model};
             if (!data_dir.empty()) args.insert(args.end(), {"--data-dir", data_dir});
             return args;
         };
     }
-    if (on_step)
-        opt.on_step = [&on_step](const char * step, int index, int count) {
+    if (in.on_step)
+        opt.on_step = [&on_step = in.on_step](const char * step, int index, int count) {
             on_step(step, plan_step_label(step), index, count);
         };
     auto basis = std::make_shared<PlanBasis>();
     basis->facts = probe_and_plan(cfg, req, opt);
     // dt:srv.plan.stopped
-    if (stop && stop->load(std::memory_order_relaxed)) {
+    if (in.stop && in.stop->load(std::memory_order_relaxed)) {
         o.error = "the measurement was stopped";
         o.body = json{{"available", true}, {"cancelled", true}, {"declined", true}, {"decline_reason", o.error}};
         return o;
     }
-    if (storage) {
+    if (in.storage) {
         const std::string & expert_file = basis->facts.model.expert_file;
-        storage->keep(expert_file.empty() ? cfg.model_path : expert_file, basis->facts.hw.storage);
+        in.storage->keep(expert_file.empty() ? cfg.model_path : expert_file, basis->facts.hw.storage);
     }
     basis->cfg = cfg;
     basis->req = req;

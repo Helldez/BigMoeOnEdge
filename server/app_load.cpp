@@ -28,7 +28,7 @@ App::Planning::~Planning() {
     if (job) host.end_planning(job);
 }
 
-PlanOutcome App::measure_plan(const EngineHost::LoadJob & job, bool measure_storage) {
+PlanOutcome App::measure_plan(const EngineHost::LoadJob & job, bool reuse_storage) {
     RunConfig cfg = store.planning_config();
     // The files the load pairs (settle, below) are priced by the plan, so they are paired here first: a
     // plan made without the projector would size the cache into its bytes.
@@ -39,23 +39,21 @@ PlanOutcome App::measure_plan(const EngineHost::LoadJob & job, bool measure_stor
     // what they do not cover, since the verdict has a place to be kept.
     std::vector<MeasuredKnobs> knobs;
     const bool have_knobs = routing.load_knobs(cfg.model_path, knobs);
-    if (plan_fn) {
-        PlanOutcome p = plan_fn(cfg);
-        bus.publish("plan_progress", json{{"step", "done"}});
-        p.seq = ++plan_seq;
-        return p;
-    }
+    PlanInputs in;
+    in.isolated_probes = opt.isolated_probes;
+    in.data_dir = opt.data_dir;
+    in.on_step = [this](const std::string & step, const std::string & label, int index, int count) {
+        bus.publish("plan_progress", json{{"step", step}, {"label", label}, {"index", index}, {"count", count}});
+    };
+    if (have) in.routing = &kept;
+    if (have_knobs) in.knobs = &knobs;
+    in.measure_knobs = true;
+    in.stop = job.get();
+    in.storage = &storage_memo;
+    in.reuse_storage = reuse_storage;
     // The probes compute: on the engine's thread, as everything that computes (engine_thread.h).
-    PlanOutcome p = host.on_engine([&] {
-        return make_plan(
-            cfg, store.operator_keys(), opt.isolated_probes,
-            [this](const std::string & step, const std::string & label, int index, int count) {
-                bus.publish("plan_progress",
-                            json{{"step", step}, {"label", label}, {"index", index}, {"count", count}});
-            },
-            have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true, job.get(), opt.data_dir,
-            &storage_memo, measure_storage);
-    });
+    PlanOutcome p =
+        plan_fn ? plan_fn(cfg, in) : host.on_engine([&] { return make_plan(cfg, store.operator_keys(), in); });
     bus.publish("plan_progress", json{{"step", "done"}});
     p.seq = ++plan_seq;
     return p;
@@ -126,7 +124,7 @@ std::string App::load_current_locked(const PlanOutcome * given) {
         planning.job = host.begin_planning(store.config().model_path);
         // dt:srv.load.plan-admitted
         if (!planning.job) return "a model is already loading or being measured";
-        PlanOutcome p = measure_plan(planning.job, /*measure_storage*/ false);
+        PlanOutcome p = measure_plan(planning.job, /*reuse_storage*/ true);
         // dt:srv.load.plan-stopped
         if (planning.job->load()) return k_load_stopped;
         // Rule evaluation can re-fit a placement: do it outside the acceptance lock, so a
