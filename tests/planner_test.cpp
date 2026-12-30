@@ -5486,6 +5486,55 @@ int main() {
                               std::to_string(settled.config.trial.spec_side) + " spec side, " +
                               std::to_string(settled.config.trial.staging_side) + " staging side");
                 }
+                // Discrete GPU Load 1: device_tier == 1, width_side, and staging_side all yield to MTP;
+                // without MTP, device_tier == 1 remains; if MTP fails to open, replan falls back to the
+                // undrafted device cache.
+                {
+                    RunConfig long_ctx = base_cfg();
+                    long_ctx.n_ctx = 16384;
+                    Placement wide = half;
+                    wide.compute_width = 8192;
+                    wide.device_compute_per_token = 1 * MiB;
+                    wide.device_compute_bytes = (uint64_t) wide.compute_width * wide.device_compute_per_token;
+                    wide.host_compute_per_token = 512 * KiB;
+                    wide.raw_host_compute_bytes = (uint64_t) wide.compute_width * wide.host_compute_per_token;
+                    HardwareProfile h = hb;
+                    h.devices[0].upload_host_buffer_gibs = 25.0;
+                    PlanRequest keep;
+                    keep.measure_knobs = true;
+
+                    ModelProfile l1_headed = model;
+                    l1_headed.has_mtp = true;
+                    const Plan l1 = plan_run(long_ctx, h, l1_headed, wide, keep, PlannerPolicy::defaults());
+                    check(l1.config.moe.device_cache_mb > 0 && l1.config.spec.is_mtp() &&
+                              l1.config.trial.spec_side == KnobTrialConfig::spec_side_head &&
+                              l1.config.trial.device_tier == -1 && l1.config.trial.width_side == -1 &&
+                              l1.config.trial.staging_side == -1 && validate(l1.config).ok,
+                          "mtp load 1, discrete GPU: arms MTP immediately and clears device_tier/width/staging",
+                          "cache=" + std::to_string(l1.config.moe.device_cache_mb) + " spec=" +
+                              l1.config.spec.source_name() + " spec_side=" + std::to_string(l1.config.trial.spec_side) +
+                              " tier=" + std::to_string(l1.config.trial.device_tier) +
+                              " width=" + std::to_string(l1.config.trial.width_side) + " staging=" +
+                              std::to_string(l1.config.trial.staging_side) + "; " + validate(l1.config).error);
+
+                    ModelProfile l1_headless = model;
+                    l1_headless.has_mtp = false;
+                    const Plan headless = plan_run(long_ctx, h, l1_headless, wide, keep, PlannerPolicy::defaults());
+                    check(headless.config.moe.device_cache_mb > 0 && !headless.config.spec.enabled() &&
+                              headless.config.trial.device_tier == 1,
+                          "mtp load 1, discrete GPU without head: device_tier == 1 stays armed",
+                          "tier=" + std::to_string(headless.config.trial.device_tier));
+
+                    ModelProfile l1_unviable = l1_headed;
+                    l1_unviable.knobs.spec_unviable = MeasuredKnobs::unviable_max;
+                    const Plan recover = plan_run(long_ctx, h, l1_unviable, wide, keep, PlannerPolicy::defaults());
+                    check(recover.config.moe.device_cache_mb > 0 && !recover.config.spec.enabled() &&
+                              recover.config.trial.device_tier == 1 && validate(recover.config).ok,
+                          "mtp load 1, discrete GPU unviable draft: falls back to undrafted device cache",
+                          "cache=" + std::to_string(recover.config.moe.device_cache_mb) +
+                              " spec=" + recover.config.spec.source_name() + " tier=" +
+                              std::to_string(recover.config.trial.device_tier) + "; " + validate(recover.config).error);
+                }
                 // The copy timed: the next load serves the mapping and times it.
                 const Plan second = staged_on(25.0, 66.0, 0.0);
                 check(second.config.moe.expert_host_buffer.empty() && second.config.trial.staging_side == 0 &&
@@ -6649,6 +6698,57 @@ int main() {
               d ? d->reason : "no decision");
         check(!first.config.fallback || !first.config.fallback->spec.enabled(),
               "device-cache draft: the stream behind the device does not draft");
+
+        // Unified memory Load 1 (no device_cache_tps, unconfirmed device answer): MTP still arms on Load 1
+        // alongside answer_device, while fallback (CPU stream) stays undrafted; Load 2 stays settled.
+        {
+            ModelProfile uma_l1 = model;
+            uma_l1.has_mtp = true;
+            const Plan l1 = plan_on(long_ctx, uma_l1, keep);
+            check(on_cache(l1) && l1.config.spec.is_mtp() &&
+                      l1.config.trial.spec_side == KnobTrialConfig::spec_side_head &&
+                      l1.config.trial.device_tier == -1 && l1.config.trial.answer_device == acc.name &&
+                      (!l1.config.fallback || !l1.config.fallback->spec.enabled()) && validate(l1.config).ok,
+                  "mtp load 1, unified memory: arms MTP alongside answer_device, stream fallback undrafted",
+                  "cache=" + std::to_string(l1.config.moe.device_cache_mb) + " spec=" + l1.config.spec.source_name() +
+                      " spec_side=" + std::to_string(l1.config.trial.spec_side) +
+                      " tier=" + std::to_string(l1.config.trial.device_tier) +
+                      " answer=" + l1.config.trial.answer_device + "; " + validate(l1.config).error);
+
+            ModelProfile uma_l2 = uma_l1;
+            uma_l2.knobs.device_cache_tps = 24.0;
+            uma_l2.knobs.device_cache_draft_tps = 34.0;
+            uma_l2.knobs.spec_tps = 34.0;
+            uma_l2.knobs.no_spec_tps = 24.0;
+            uma_l2.knobs.set_device_answer(acc.name, 1);
+            const Plan l2 = plan_on(long_ctx, uma_l2, keep);
+            check(on_cache(l2) && l2.config.spec.is_mtp() && l2.config.trial.spec_side == -1 &&
+                      l2.config.trial.device_tier == -1 && l2.config.trial.width_side == -1 &&
+                      l2.config.trial.staging_side == -1 && l2.config.trial.answer_device.empty() &&
+                      validate(l2.config).ok,
+                  "mtp load 2, unified memory: settled with all trials and answer_device cleared",
+                  std::string("spec=") + l2.config.spec.source_name() +
+                      " spec_side=" + std::to_string(l2.config.trial.spec_side) + " tier=" +
+                      std::to_string(l2.config.trial.device_tier) + " answer=" + l2.config.trial.answer_device);
+
+            // External draft files wait for Load 2 during an unconfirmed answer_device check so peak RAM
+            // beside the CPU reference context stays bounded.
+            ModelProfile ext_head_m = model;
+            ext_head_m.has_mtp = false;
+            ext_head_m.mtp_head_file = {"/m/mtp-head.gguf", 600 * MiB};
+            const Plan ext_head = plan_on(long_ctx, ext_head_m, keep);
+            check(on_cache(ext_head) && !ext_head.config.spec.enabled() && ext_head.config.trial.device_tier == 1 &&
+                      ext_head.config.trial.answer_device == acc.name,
+                  "mtp load 1, unified memory: external mtp_head_file waits for Load 2 during answer_device");
+
+            ModelProfile ext_dft_m = model;
+            ext_dft_m.has_mtp = false;
+            ext_dft_m.drafter = {"/m/drafter.gguf", 900 * MiB, 5, 5};
+            const Plan ext_dft = plan_on(long_ctx, ext_dft_m, keep);
+            check(on_cache(ext_dft) && !ext_dft.config.spec.enabled() && ext_dft.config.trial.device_tier == 1 &&
+                      ext_dft.config.trial.answer_device == acc.name,
+                  "mtp load 1, unified memory: external drafter waits for Load 2 during answer_device");
+        }
 
         // A head in a file of its own, paired by the front-end: the same side, armed naming the file.
         {

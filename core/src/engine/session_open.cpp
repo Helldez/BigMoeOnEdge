@@ -221,7 +221,7 @@ std::unique_ptr<Session> Session::open(const SessionConfig & cfg,
     // rate measured since clears it.
     // A reference that failed is the cores' failure, and says nothing against the device's cache.
     if (check.result.verdict == Verdict::Unchecked && !check.result.reference_failed && cfg.moe.device_cache_mb > 0 &&
-        cfg.trial.device_tier == 1)
+        (cfg.trial.device_tier == 1 || cfg.trial.spec_side > 0))
         self->impl_->trials.result.device_cache_unviable = MeasuredKnobs::unviable_max;
     // The device computes the model and the cores are faster: its answers are confirmed all the same,
     // and both rates are kept, so the next plan opens the cores without opening the device first.

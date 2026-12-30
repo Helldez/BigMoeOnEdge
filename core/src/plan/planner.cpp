@@ -410,7 +410,10 @@ Plan plan_run(const RunConfig & base,
     // A draft armed after the copy's rule (choose_spec decides last): a load that drafts keeps no rate
     // for the copy's side (record_side_rate), so the copy's trial would be armed again on every load and
     // never close. The load serves the side the copy's rule chose and times nothing for it.
-    if (p.config.spec.enabled()) p.config.trial.staging_side = -1;
+    if (p.config.spec.enabled()) {
+        p.config.trial.staging_side = -1;
+        p.config.trial.width_side = -1;
+    }
     plan_rules::choose_record_unstreamed(p, model, req);
     one_trial_a_load(p.config);
     settle_prompt_device(p.config);
