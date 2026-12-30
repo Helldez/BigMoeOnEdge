@@ -239,6 +239,26 @@ bool call_arguments(const std::string & text, json & args, std::string & why) {
     }
 }
 
+// What a turn with Thinking off tells the person when the model reasons anyway (ThinkingFallback). The
+// level and the template's part in it are in the summary, for whoever reads the API.
+std::string thinking_notice(const ThinkingFallback & f) {
+    const std::string always = "This model always thinks before it answers. ";
+    if (!f.budget_applied) return always + "Turning Thinking off has no effect on it.";
+    if (f.budget_tokens == 0)
+        return always +
+               "With Thinking off that part is cut short: answers come sooner, but hard questions may go worse.";
+    return always + "With Thinking off it stops after " + std::to_string(f.budget_tokens) + " tokens of thinking.";
+}
+
+// Whether the conversation already says `text`: a notice about the model is told once, and again only
+// when what it says changes.
+bool has_notice(const json & conv, const std::string & text) {
+    const auto items = conv.find("items");
+    return items != conv.end() && std::any_of(items->begin(), items->end(), [&](const json & it) {
+               return it.value("kind", "") == "notice" && it.value("text", "") == text;
+           });
+}
+
 } // namespace
 
 Agent::Agent(AgentDeps deps) : d_(std::move(deps)) {
@@ -1174,6 +1194,11 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
                 n["context_size"] = out.n_ctx;
             }
             publish_item(conv_id, n);
+        }
+        // dt:srv.request.thinking-notice
+        if (const auto & f = r.summary.thinking_fallback; f && !r.cancelled) {
+            const std::string text = thinking_notice(*f);
+            if (!has_notice(conv, text)) notice(conv_id, f->budget_applied ? "info" : "warn", text);
         }
         if (stopped) {
             drop_cards(conv_id, round, 0, "denied", "Not done: the run was stopped.");

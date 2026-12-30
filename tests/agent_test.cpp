@@ -107,6 +107,7 @@ struct Turn {
     // long call looks like to the agent (TokenMetrics::tool_calls).
     bool stream_calls = false;
     bool trimmed = false; // the real session reported dropping the oldest user/assistant pair
+    std::optional<ThinkingFallback> fallback{};
 };
 
 struct Script {
@@ -190,6 +191,7 @@ public:
             r.dropped_turns = 1;
         }
         r.summary.n_generated = 2;
+        r.summary.thinking_fallback = t.fallback;
         return r;
     }
     DecideResult decide(const DecideRequest &) override { return {}; }
@@ -777,6 +779,41 @@ static void loop_tests() {
         const GenerateRequest r2 = rig->last_request();
         check(r2.tools.empty() && r2.messages[0].role == "system" && r2.messages[0].content == "Be brief.",
               "chat only: the person's own system prompt is sent, and nothing else");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("full");
+        spit(rig->ws.path / "note.txt", "hello");
+        json item;
+        Turn first{"", {call("read_file", {{"path", "note.txt"}})}};
+        Turn last{"Done.", {}};
+        last.fallback = first.fallback = ThinkingFallback{0, "low", true};
+        rig->say({first, last});
+        check(rig->agent->send(c, "read", json::array(), false, false, item).ok() && rig->wait_done(c),
+              "thinking fallback: two rounds finish");
+        const auto notes = rig->items_of(c, "notice");
+        check(rig->requests() == 2 && notes.size() == 1 && notes.front().value("level", "") == "info",
+              "thinking fallback: one notice for a message of two rounds");
+        const auto again = [&](const ThinkingFallback & f) {
+            last.fallback = f;
+            rig->say({last});
+            return rig->agent->send(c, "hi", json::array(), false, false, item).ok() && rig->wait_done(c);
+        };
+        check(again(ThinkingFallback{0, "", true}) && rig->items_of(c, "notice").size() == 1,
+              "thinking fallback: the next message does not say it again");
+        check(again(ThinkingFallback{64, "", true}), "thinking fallback: a message under another limit finishes");
+        const auto limited = rig->items_of(c, "notice");
+        check(limited.size() == 2 && limited.back().value("text", "").find("64 tokens") != std::string::npos,
+              "thinking fallback: a limit that changed is told");
+        check(again(ThinkingFallback{0, "", false}), "thinking fallback: a message with no limit applied finishes");
+        const auto none = rig->items_of(c, "notice");
+        check(none.size() == 3 && none.back().value("level", "") == "warn",
+              "thinking fallback: a switch that did nothing warns");
+        const auto technical = [](const json & n) {
+            const std::string t = n.value("text", "");
+            return t.find("template") != std::string::npos || t.find("budget") != std::string::npos;
+        };
+        check(std::none_of(none.begin(), none.end(), technical), "thinking fallback: said in plain words");
     }
     {
         // #721: a message that does not say whether to think follows the Thinking setting, which the

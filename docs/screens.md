@@ -173,8 +173,9 @@ conversation with no folder.
   typed path elsewhere), the **mode** (Ask first, Read only, Full access, each with a line saying
   what it allows; Full access warns above the composer while a folder is set), the **model**
   (the local model, or a saved provider's model, saying that messages then go there). What changes
-  one message rather than the conversation is behind one **+**: **Thinking** where the local model
-  has a switch for it, **Attach an image** (below), and **Pick from options** (below, "Choose");
+  one message rather than the conversation is behind one **+**: **Thinking** for a local model
+  (when its template cannot switch reasoning off, the built-in agent explains the budget in the
+  menu and reports the applied limit or a warning once per message), **Attach an image** (below), and **Pick from options** (below, "Choose");
   one that is on is said in words beside the +. Under a finger every chip is 44 px and the
   placeholder does not mention keys; at a phone's width the bar is one row: the agent, folder and
   mode as their icons (their words kept for a screen reader), the model's name (without its file

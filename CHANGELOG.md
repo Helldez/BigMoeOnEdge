@@ -7,6 +7,9 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
+- **Thinking off limits reasoning when the template cannot switch it off** (#938). The engine
+  closes the reasoning span immediately and uses the lowest available effort unless you set a
+  budget or level. The API and web chat report the fallback.
 - **Connect edits YAML settings written in braces** (#966). An agent's settings file whose whole content, or
   whose `providers`, is in YAML's flow style (`{providers: {other: {...}}}`), as Oh My Pi's `models.yml` can be,
   was refused with "the settings are not a YAML mapping". In two layouts, everything in braces on one line and
