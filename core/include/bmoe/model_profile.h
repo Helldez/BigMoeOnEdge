@@ -257,6 +257,15 @@ struct ModelProfile {
     int expert_type_id = -1;
     std::vector<int> expert_type_ids;
 
+    // Distinct (ggml type id, ne0, ne1) shapes of the file's routed expert tensors, sorted, so a
+    // probe can ask each device about the exact layouts the prefill arena will allocate.
+    struct ExpertTensorSpec {
+        int type_id = -1;
+        int64_t ne0 = 0;
+        int64_t ne1 = 0;
+    };
+    std::vector<ExpertTensorSpec> expert_specs;
+
     // ── shapes that constrain what may be done ──────────────────────────────────────
     // The output head is the embedding table. Two tensor objects over one range, so a policy that
     // rebinds one and not the other leaves the graph reading the mapping every token — and the

@@ -4,7 +4,7 @@
 #   2. Pressure    — peak RSS, free-RAM floor, CPU temperature rise (thermal cost).
 # Writes both as markdown to .bench/summary.md for the docs.
 #
-# decode tok/s per token = 1000 / wall_ms (wall_ms = per-token decode time).
+# decode tok/s per timed pass = 1000 * mtp_batch / wall_ms (wall_ms = pass decode time).
 #   mean = aggregate n_tokens / total_seconds ; min/max = slowest/fastest single token.
 import os, sys, statistics
 
@@ -43,9 +43,9 @@ def num(d, k):
         return None
 
 def analyze(csv_path):
-    walls, stalls, mgmts, summ = [], [], [], {}
-    # Column layout is read from the header so trailing additive columns (stall_ms, then mgmt_ms)
-    # are picked up by NAME; older CSVs that lack them are handled transparently.
+    walls, pass_tps, stalls, mgmts, summ = [], [], [], [], {}
+    # Column layout is read from the header so trailing additive columns (stall_ms, then mgmt_ms,
+    # mtp_batch) are picked up by NAME; older CSVs that lack them are handled transparently.
     col = {}
     with open(csv_path) as f:
         for row in f:
@@ -62,9 +62,21 @@ def analyze(csv_path):
                 continue
             cols = row.split(",")
             try:
-                walls.append(float(cols[2]))
+                w = float(cols[2])
             except (IndexError, ValueError):
                 continue
+            walls.append(w)
+            if w > 0:
+                batch = 1
+                bi = col.get("mtp_batch")
+                if bi is not None and bi < len(cols):
+                    try:
+                        b = int(float(cols[bi]))
+                        if b > 0:
+                            batch = b
+                    except ValueError:
+                        pass
+                pass_tps.append(1000.0 * batch / w)
             def by_name(name, dst):
                 i = col.get(name)
                 if i is not None and i < len(cols):
@@ -75,9 +87,9 @@ def analyze(csv_path):
             # stall_ms and mgmt_ms are optional trailing columns; absent in older CSVs.
             by_name("stall_ms", stalls)
             by_name("mgmt_ms", mgmts)
-    if not walls:
+    if not walls or not pass_tps:
         return None
-    n = len(walls); tps = sorted(1000.0 / w for w in walls if w > 0)
+    n = len(walls); tps = sorted(pass_tps)
     total_s = sum(walls) / 1000.0
     m = read_metrics(csv_path.replace(".csv", ".metrics"))
     def g(k):

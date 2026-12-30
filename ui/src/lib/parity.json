@@ -1,5 +1,27 @@
 {
- "_comment": "Cases every UI's tests read, so the three write a size and split a token's time the same way. Sizes are binary (GiB); a split adds to exactly 100 by largest remainder, ties to the earlier part.",
+ "_comment": "Cases every UI's tests read, so the three write a size, split a token's time and compute live pass rate the same way. Sizes are binary (GiB); a split adds to exactly 100 by largest remainder, ties to the earlier part.",
+ "token_rate": [
+  {
+   "wall_ms": 200,
+   "mtp_batch": 1,
+   "tok_s": 5
+  },
+  {
+   "wall_ms": 89.2857142857,
+   "mtp_batch": 3,
+   "tok_s": 33.6
+  },
+  {
+   "wall_ms": 100,
+   "mtp_batch": 0,
+   "tok_s": 10
+  },
+  {
+   "wall_ms": 0,
+   "mtp_batch": 3,
+   "tok_s": 0
+  }
+ ],
  "bytes": [
   [
    0,

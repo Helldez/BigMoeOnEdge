@@ -70,6 +70,27 @@ class ServerFactsTest {
     }
 
     @Test
+    fun speculativeBatchesScaleRateAndCarryAlongRowsPreservePassMetrics() {
+        val t = Telemetry()
+        t.computeThreads = 4
+        t.busyThreads = 4
+        t.applyToken(JSONObject("""{"step":1,"steps":10,"wall_ms":90,"flash_wait_ms":18,"mgmt_ms":3,"cpu_ms":240,"cache_hit_pct":70,"mtp_batch":3}"""))
+        assertEquals(3, t.mtpBatch)
+        assertEquals(1000.0 * 3 / 90.0, t.tokensPerSecond, 1e-9)
+        t.applyToken(JSONObject("""{"step":2,"steps":10,"wall_ms":0,"flash_wait_ms":0,"mgmt_ms":0,"cpu_ms":0,"cache_hit_pct":75,"mtp_batch":3}"""))
+        assertEquals(2, t.step)
+        assertEquals(75.0, t.cacheHitPct, 1e-9)
+        assertEquals(90.0, t.wallMs, 1e-9)
+        assertEquals(1000.0 * 3 / 90.0, t.tokensPerSecond, 1e-9)
+        val b = breakdown(t)
+        assertEquals(30.0, b.wallMs, 1e-9)
+        assertEquals(6.0, b.flashWaitMs, 1e-9)
+        assertEquals(1.0, b.mgmtMs, 1e-9)
+        assertEquals(20.0, b.computeMs, 1e-9)
+        assertEquals(3.0, b.unattributedMs, 1e-9)
+    }
+
+    @Test
     fun theLoadedModelCarriesItsThreads() {
         val m = ModelInfo.of(JSONObject("""{"name":"m","path":"/p","streaming":true,"compute_threads":6,"busy_threads":10}"""))!!
         assertEquals(6, m.computeThreads)

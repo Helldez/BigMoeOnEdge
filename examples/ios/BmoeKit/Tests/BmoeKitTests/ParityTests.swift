@@ -31,4 +31,14 @@ final class ParityTests: XCTestCase {
             XCTAssertEqual(TurnFigures.wholeShares(parts), pct, "\(parts)")
         }
     }
+
+    func testTokenRateMatchesSharedParityCases() throws {
+        let cases = try parity()["token_rate"].array ?? []
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            var t = Telemetry()
+            t.apply(token: c)
+            XCTAssertEqual(t.tokensPerSecond, c["tok_s"].double(or: -1), accuracy: 1e-6, "\(c)")
+        }
+    }
 }

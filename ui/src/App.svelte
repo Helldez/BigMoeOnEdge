@@ -18,6 +18,7 @@
   import Skills from './routes/Skills.svelte';
   import Tasks from './routes/Tasks.svelte';
   import { api } from './lib/api';
+  import { tabTitle } from './lib/machine';
   import { href } from './lib/route';
   import { advisor } from './stores/advisor.svelte';
   import { agent } from './stores/agent.svelte';
@@ -132,8 +133,11 @@
 
   // The open conversation is named over it too, the drawer being closed on a phone (#803).
   let screenTitle = $derived(router.route === 'chat' ? agent.current?.title || t('conversation.new') : t(`nav.${router.route}`));
+  // Any client's answer counts, not only this page's. What a lost server last said is not kept as work.
+  let answering = $derived(server.connected && !!server.info?.generating);
 </script>
 
+<svelte:head><title>{tabTitle(t('app.name'), server.info?.host.name, answering)}</title></svelte:head>
 <svelte:window bind:innerWidth={width} onkeydown={globalKey} />
 
 <a class="skip" href="#main">{t('nav.skip')}</a>
