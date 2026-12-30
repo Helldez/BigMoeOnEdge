@@ -2970,6 +2970,7 @@ flowchart TD
     req_prefill_fail["<b>req.prefill.fail</b><br/>A prefill decode failed"]
     req_trial_resume["<b>req.trial.resume</b><br/>Resume this load's trial before decoding"]
     req_sampler["<b>req.sampler</b><br/>The request's sampling, or the session's"]
+    req_sampler_backend["<b>req.sampler.backend</b><br/>Sample greedy tokens on the backend device"]
     req_reasoning_budget["<b>req.reasoning-budget</b><br/>A reasoning span past its budget: its close is forced"]
     req_grammar["<b>req.grammar</b><br/>A token the grammar refuses"]
     req_decode_eog["<b>req.decode.eog</b><br/>End of generation"]
@@ -3008,6 +3009,7 @@ flowchart TD
     req_prefill_chunk -->|"each piece"| req_prefill_place
     req_prefill_chunk -->|"each piece"| req_prefill_batch
     req_prefill_chunk -->|"decode failed"| req_prefill_fail
+    req_sampler -->|"greedy, plain logits"| req_sampler_backend
     req_draft -->|"n-gram"| req_draft_ngram
     req_verify -->|"failed"| req_decode_fail
     req_verify -->|"decoded"| req_accept
@@ -3234,6 +3236,20 @@ flowchart TD
   (`--presence-penalty` and the rest) is only ever in this chain: the session's chain is never
   reset between the turns of a chat, so a penalty there would count every earlier conversation.
   Zero temperature with no penalties or bias is argmax.
+
+#### `req.sampler.backend` — Sample greedy tokens on the backend device
+- parent: `req.sampler`
+- when: greedy, plain logits
+- code: `core/src/engine/backend_sampler.cpp` · `classify_backend_sampler`
+- condition: `if (grammar_active || req.n_probs > 0) return out;`
+- condition: `if (!r.logit_bias.empty()) return out;`
+- condition: `if (repeat != 1.0f || frequency != 0.0f || presence != 0.0f) return out;`
+- condition: `if (temp > 0.0f) return out;`
+- Eligible (`temp <= 0`, no grammar, no `n_probs`, no `logit_bias`, no penalties) → attach a greedy
+  chain via `llama_set_sampler` and read tokens via `llama_get_sampled_token_ith` on plain and
+  speculative verify batches, skipping the full-vocabulary D2H logits copy.
+- Otherwise, or if the backend refuses or returns `LLAMA_TOKEN_NULL` → fall back to the host path
+  (`llama_get_logits_ith`).
 
 #### `req.reasoning-budget` — A reasoning span past its budget: its close is forced
 - parent: —

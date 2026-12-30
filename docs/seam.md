@@ -74,6 +74,17 @@ The callback does not interrupt metadata parsing, context allocation, driver cal
 dense copies in the middle of their work; these can finish before the next cooperative check.
 No llama.cpp patch or submodule change is needed for this contract.
 
+## Backend sampling (public API)
+
+On eligible greedy turns (`temp <= 0`, no grammar, no `n_probs`, no `logit_bias`, and no
+penalties), `BackendSampler` attaches a greedy `llama_sampler` chain to sequence 0 with
+`llama_set_sampler` and reads the selected token with `llama_get_sampled_token_ith` on both plain
+decode and speculative verify batches. When speculation is enabled,
+`llama_context_params.n_outputs_max_per_seq` is sized for `1 + draft_max` rows so verify batches
+keep every sampled token. If the backend rejects the sampler or returns `LLAMA_TOKEN_NULL`, the
+session falls back to `llama_get_logits_ith` on the host. No llama.cpp patch or submodule change is
+needed for this contract.
+
 ## 3. The expert-ready hook (fork extension)
 
 Sections 1 and 2 are enough for the *serial* streamer: block on the expert reads, then let

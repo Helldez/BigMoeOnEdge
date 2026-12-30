@@ -6,6 +6,9 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **On-device greedy sampling (`BackendSampler`).** Eligible greedy turns (no grammar, logprobs, logit bias, or penalties) attach a greedy chain via `llama_set_sampler` and read tokens via `llama_get_sampled_token_ith` instead of copying full-vocabulary FP32 logits back to the host, on both plain and speculative verify batches. Uses public llama.cpp APIs only.
+
 ## [0.60.0] - 2026-12-25
 
 ### Added

@@ -203,6 +203,8 @@ core/
                   Session::Impl::Turn (session_turn.h) in turn_prompt, turn_decode and session_turn
                 cache_brake - the expert cache's brake: halves the budget when the run stalls and
                   the cache's own pages are being taken back, and never grows it again (pressure.md)
+                backend_sampler - on-device greedy sampling adapter over llama.cpp's public
+                  backend sampler API (llama_set_sampler / llama_get_sampled_token_ith)
                 context_fallback - what a refused context is asked for again with (a smaller device
                   cache, an unquantized V cache, a narrower graph), one remedy at a time
                 image_probe - an encoded image's size from its header alone (mtmd's own reader),

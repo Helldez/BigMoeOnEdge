@@ -367,6 +367,9 @@ bool Session::Impl::Turn::prefill() {
         spec_on = false;
         driver_on = false;
     }
+    // Sync the on-device backend sampler before prefill runs so even the prompt's final decode
+    // skips transferring full-vocabulary FP32 logits to host memory when eligible.
+    im.backend_sampler.sync(ctx, detail::classify_backend_sampler(req, im.cfg.sampling, grammar.active(), spec_on));
     // With a prefill device the prompt goes in one ubatch per decode, so each graph's width is one
     // we chose and can place: wide pieces on the device, a narrow tail on the CPU. Left to
     // llama_decode, a batch would be split into ubatches whose last one could be one token wide —
@@ -495,7 +498,7 @@ bool Session::Impl::Turn::prefill() {
     // token. Read with the same rules: io is summed lane busy time under overlap, stall is the
     // union of stalled intervals, cpu is whole-process (upper bound on compute-thread time).
     prefill_tally.end(moe.enabled, im.source);
-    logits = llama_get_logits_ith(ctx, -1);
+    logits = im.backend_sampler.active() ? nullptr : llama_get_logits_ith(ctx, -1);
     return true;
 }
 
