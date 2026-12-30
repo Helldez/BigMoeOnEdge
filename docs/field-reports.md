@@ -183,6 +183,21 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### Connect refuses an agent's YAML settings, or leaves them unreadable (#966)
+
+- **Seen on** 0.59.0, Windows, Oh My Pi. The same code is in 0.54.0 to 0.60.0 and on every system, for the agents
+  whose settings are YAML.
+- **How to recognise it.** Connect says "the settings are not a YAML mapping. It was not changed; set it up by
+  hand", and the settings file has its keys inside `{ }`. In two layouts there is no message: with everything in
+  braces on one line, or with the braces opening on the line below `providers:`, Connect reports success and the
+  agent then fails to read the file, which has a `providers:` or `bmoe:` block after the closing brace.
+- **Cause.** Confirmed in the code. The editor read only YAML's block style. It refused braces it recognised, and
+  took the two layouts above for block entries. The reporter's file was not seen; the message and the settings that
+  worked for them, in braces, are what the first case gives.
+- **Fixed in** the next release: the key is written inside the braces.
+- **Before that release.** Add the provider by hand inside the braces, in the same style. Where Connect left the
+  file unreadable, the copy beside it, `<file>.bmoe-backup-<time>`, is the file as it was.
+
 ### A phone's NPU is never named: the build has no skel for the arch the DSP reports (#767)
 
 - **Seen on** 0.50.1, Android, a 16 GB phone whose Hexagon reports arch v85, Qwen3.6-35B-A3B Q4_K_M:

@@ -1,5 +1,6 @@
-#include "config_formats.h"
+#include "config_format_flow.h"
 
+#include <algorithm>
 #include <cctype>
 #include <memory>
 #include <utility>
@@ -59,8 +60,8 @@ std::string yaml_strip_comment(const std::string & v) {
     return trim(v);
 }
 
-// `key: rest` → key, rest. False for a line that is not a mapping entry.
-bool yaml_entry(const std::string & body, std::string & key, std::string & rest) {
+// `key: rest` → key, rest, and where in `body` rest starts. False for a line that is not a mapping entry.
+bool yaml_entry(const std::string & body, std::string & key, std::string & rest, size_t * rest_at = nullptr) {
     if (body.empty() || body[0] == '-' || body[0] == '#') {
         if (!(body.size() > 1 && body[0] == '-' && body[1] != ' ')) return false;
     }
@@ -95,6 +96,7 @@ bool yaml_entry(const std::string & body, std::string & key, std::string & rest)
         i = c + 1;
     }
     rest = yaml_strip_comment(body.substr(i));
+    if (rest_at) *rest_at = std::min(body.find_first_not_of(" \t", i), body.size());
     return true;
 }
 
@@ -118,13 +120,14 @@ int yaml_last_content(const std::vector<YLine> & L, int from, int to) {
     return last;
 }
 
+} // namespace
+
 json yaml_scalar(const std::string & raw) {
     const std::string t = yaml_strip_comment(raw);
     if (t.empty() || t == "~" || t == "null") return nullptr;
     if (t[0] == '"' || t[0] == '{' || t[0] == '[') {
-        // Double-quoted scalars and flow collections read as the JSON they almost always are.
         json v;
-        return json_literal(t, v) ? v : json(t);
+        return flow_literal(t, t[0] == '"' ? FlowSyntax::Json : FlowSyntax::Yaml, v) ? v : json(t);
     }
     if (t[0] == '\'') {
         std::string out;
@@ -146,6 +149,8 @@ json yaml_scalar(const std::string & raw) {
     if (!num.is_discarded() && num.is_number()) return num;
     return json(t);
 }
+
+namespace {
 
 json yaml_block(const std::vector<YLine> & L, int from, int to);
 
@@ -211,6 +216,87 @@ int yaml_find(const std::vector<YLine> & L, int from, int to, const std::string 
         if (yaml_entry(L[k].body, kk, rest) && kk == key) return k;
     }
     return -1;
+}
+
+// A value in braces or brackets that starts at `at`: where it ends, and `path[from..]` read and written
+// inside it. What the reader does not know (an anchor, a tag, a string over several lines) is refused, and
+// nothing is changed.
+bool yaml_flow_end(const std::string & text, size_t at, size_t & end, std::string & err) {
+    FlowNode n;
+    if (!flow_read_at(text, FlowSyntax::Yaml, at, n, err)) return false;
+    end = n.end;
+    return true;
+}
+
+bool yaml_flow_get(const std::string & text,
+                   size_t at,
+                   const ConfigPath & path,
+                   size_t from,
+                   std::optional<json> & out,
+                   std::string & err) {
+    FlowNode n;
+    if (!flow_read_at(text, FlowSyntax::Yaml, at, n, err)) return false;
+    out = flow_value(n, path, from);
+    return true;
+}
+
+bool yaml_flow_set(std::string & text,
+                   size_t at,
+                   const ConfigPath & path,
+                   size_t from,
+                   const std::optional<json> & value,
+                   std::string & err) {
+    FlowNode n;
+    if (!flow_read_at(text, FlowSyntax::Yaml, at, n, err)) return false;
+    if (n.kind != 'o') {
+        err = "\"" + path[from - 1] + "\" in the settings is a list, not a mapping";
+        return false;
+    }
+    return flow_set(text, n, path, from, value, err);
+}
+
+// Where the value of entry line `idx` starts in the text when it is written in braces or brackets, on the
+// entry's own line or on the first one below it; npos for any other value.
+size_t yaml_flow_at(const std::vector<YLine> & L, int idx, int stop) {
+    std::string key, rest;
+    size_t rest_at = 0;
+    if (!yaml_entry(L[idx].body, key, rest, &rest_at)) return npos;
+    const auto opens = [](const std::string & s) { return !s.empty() && (s[0] == '{' || s[0] == '['); };
+    if (!rest.empty()) return opens(rest) ? L[idx].begin + (size_t) L[idx].indent + rest_at : npos;
+    const int end = yaml_block_end(L, idx, stop);
+    for (int k = idx + 1; k < end; ++k)
+        if (L[k].content) return opens(L[k].body) ? L[k].begin + (size_t) L[k].indent : npos;
+    return npos;
+}
+
+// Where the settings start when all of them are one mapping in braces, npos when they are not. A bare `{}`
+// is an empty file, as agents write a fresh one, and is filled in as a block (yaml_doc); below a `---` it is
+// filled in where it stands, since a block above the marker would be another document.
+size_t yaml_flow_root(const std::string & text) {
+    bool marked = false;
+    for (size_t b = 0; b < text.size();) {
+        const size_t e = std::min(text.find('\n', b), text.size());
+        const std::string line = trim(text.substr(b, e - b));
+        if (!line.empty() && line[0] != '#' && line != "---")
+            return line[0] == '{' && (marked || yaml_strip_comment(line) != "{}") ? text.find('{', b) : npos;
+        marked = marked || line == "---";
+        b = e + 1;
+    }
+    return npos;
+}
+
+// The whole of a text in braces: nothing but blanks and comments may follow the mapping.
+bool yaml_flow_whole(const std::string & text, size_t at, std::string & err) {
+    size_t end = 0;
+    if (!yaml_flow_end(text, at, end, err)) return false;
+    std::vector<YLine> L;
+    if (!yaml_lines(text.substr(end), L, err)) return false;
+    for (size_t k = 1; k < L.size(); ++k)
+        if (L[k].content) {
+            err = "the settings go on after the braces that hold them";
+            return false;
+        }
+    return true;
 }
 
 std::string yaml_key_text(const std::string & k) {
@@ -300,27 +386,23 @@ bool yaml_doc(const std::string & text, std::vector<YLine> & L, std::string & er
 
 bool yaml_get(const std::string & text, const ConfigPath & path, std::optional<json> & out, std::string & err) {
     out.reset();
+    const size_t root = yaml_flow_root(text);
+    if (root != npos) return yaml_flow_whole(text, root, err) && yaml_flow_get(text, root, path, 0, out, err);
     std::vector<YLine> L;
     if (!yaml_doc(text, L, err)) return false;
     int from = 0, to = (int) L.size();
     for (size_t d = 0; d < path.size(); ++d) {
         const int k = yaml_find(L, from, to, path[d]);
         if (k < 0) return true;
+        const size_t flow = yaml_flow_at(L, k, to);
+        if (flow != npos) return yaml_flow_get(text, flow, path, d + 1, out, err);
         std::string key, rest;
         yaml_entry(L[k].body, key, rest);
         if (d + 1 == path.size()) {
             out = yaml_entry_value(L, k, rest, to);
             return true;
         }
-        if (!rest.empty()) {
-            json v = yaml_scalar(rest);
-            for (size_t e = d + 1; e < path.size(); ++e) {
-                if (!v.is_object() || !v.contains(path[e])) return true;
-                v = v[path[e]];
-            }
-            out = v;
-            return true;
-        }
+        if (!rest.empty()) return true; // a scalar holds no keys
         from = k + 1;
         to = yaml_block_end(L, k, to);
     }
@@ -328,6 +410,8 @@ bool yaml_get(const std::string & text, const ConfigPath & path, std::optional<j
 }
 
 bool yaml_set(std::string & text, const ConfigPath & path, const std::optional<json> & value, std::string & err) {
+    const size_t root = yaml_flow_root(text);
+    if (root != npos) return yaml_flow_whole(text, root, err) && yaml_flow_set(text, root, path, 0, value, err);
     std::vector<YLine> L;
     if (!yaml_doc(text, L, err)) return false;
     // An empty-flow-mapping file starts over as an empty one.
@@ -347,9 +431,18 @@ bool yaml_set(std::string & text, const ConfigPath & path, const std::optional<j
             std::string key, rest;
             yaml_entry(L[k].body, key, rest);
             const int end = yaml_block_end(L, k, to);
+            const size_t flow = yaml_flow_at(L, k, to);
+            if (d + 1 < path.size() && flow != npos) return yaml_flow_set(text, flow, path, d + 1, value, err);
             if (d + 1 == path.size()) {
                 const size_t b = L[k].begin;
-                const int last = yaml_last_content(L, k, end);
+                int last = yaml_last_content(L, k, end);
+                if (flow != npos) {
+                    // Braces end where they close, which may be at the key's own indent.
+                    size_t close = 0;
+                    if (!yaml_flow_end(text, flow, close, err)) return false;
+                    while (last + 1 < (int) L.size() && L[last + 1].begin < close)
+                        ++last;
+                }
                 const size_t e = last + 1 < (int) L.size() ? L[last + 1].begin : text.size();
                 const std::string ind(L[k].indent, ' ');
                 std::string repl = value ? yaml_emit(path[d], *value, ind) : "";
@@ -357,8 +450,7 @@ bool yaml_set(std::string & text, const ConfigPath & path, const std::optional<j
                 return true;
             }
             if (!rest.empty()) {
-                err = "\"" + path[d] + "\" in the settings is written inline (" + rest +
-                      "): change it by hand, or write it as a block";
+                err = "\"" + path[d] + "\" in the settings is not a mapping (" + rest + ")";
                 return false;
             }
             parent = k;

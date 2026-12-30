@@ -6,6 +6,15 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **Connect edits YAML settings written in braces** (#966). An agent's settings file whose whole content, or
+  whose `providers`, is in YAML's flow style (`{providers: {other: {...}}}`), as Oh My Pi's `models.yml` can be,
+  was refused with "the settings are not a YAML mapping". In two layouts, everything in braces on one line and
+  braces opening on the line below their key, Connect went ahead and added a block after them, which left a file the
+  agent could not read (the copy it keeps beside the file was intact). The key now goes inside the braces, and
+  Disconnect gives the file back byte for byte. YAML the editor does not read (anchors, tags) is still refused and
+  left as it is.
+
 ## [0.60.0] - 2026-12-25
 
 ### Added
