@@ -28,7 +28,7 @@ App::Planning::~Planning() {
     if (job) host.end_planning(job);
 }
 
-PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
+PlanOutcome App::measure_plan(const EngineHost::LoadJob & job, bool reuse_storage) {
     RunConfig cfg = store.planning_config();
     // The files the load pairs (settle, below) are priced by the plan, so they are paired here first: a
     // plan made without the projector would size the cache into its bytes.
@@ -39,22 +39,21 @@ PlanOutcome App::measure_plan(const EngineHost::LoadJob & job) {
     // what they do not cover, since the verdict has a place to be kept.
     std::vector<MeasuredKnobs> knobs;
     const bool have_knobs = routing.load_knobs(cfg.model_path, knobs);
-    if (plan_fn) {
-        PlanOutcome p = plan_fn(cfg);
-        bus.publish("plan_progress", json{{"step", "done"}});
-        p.seq = ++plan_seq;
-        return p;
-    }
+    PlanInputs in;
+    in.isolated_probes = opt.isolated_probes;
+    in.data_dir = opt.data_dir;
+    in.on_step = [this](const std::string & step, const std::string & label, int index, int count) {
+        bus.publish("plan_progress", json{{"step", step}, {"label", label}, {"index", index}, {"count", count}});
+    };
+    if (have) in.routing = &kept;
+    if (have_knobs) in.knobs = &knobs;
+    in.measure_knobs = true;
+    in.stop = job.get();
+    in.storage = &storage_memo;
+    in.reuse_storage = reuse_storage;
     // The probes compute: on the engine's thread, as everything that computes (engine_thread.h).
-    PlanOutcome p = host.on_engine([&] {
-        return make_plan(
-            cfg, store.operator_keys(), opt.isolated_probes,
-            [this](const std::string & step, const std::string & label, int index, int count) {
-                bus.publish("plan_progress",
-                            json{{"step", step}, {"label", label}, {"index", index}, {"count", count}});
-            },
-            have ? &kept : nullptr, have_knobs ? &knobs : nullptr, /*measure_knobs*/ true, job.get(), opt.data_dir);
-    });
+    PlanOutcome p =
+        plan_fn ? plan_fn(cfg, in) : host.on_engine([&] { return make_plan(cfg, store.operator_keys(), in); });
     bus.publish("plan_progress", json{{"step", "done"}});
     p.seq = ++plan_seq;
     return p;
@@ -125,7 +124,7 @@ std::string App::load_current_locked(const PlanOutcome * given) {
         planning.job = host.begin_planning(store.config().model_path);
         // dt:srv.load.plan-admitted
         if (!planning.job) return "a model is already loading or being measured";
-        PlanOutcome p = measure_plan(planning.job);
+        PlanOutcome p = measure_plan(planning.job, /*reuse_storage*/ true);
         // dt:srv.load.plan-stopped
         if (planning.job->load()) return k_load_stopped;
         // Rule evaluation can re-fit a placement: do it outside the acceptance lock, so a
@@ -183,7 +182,7 @@ std::string App::load_current_locked(const PlanOutcome * given) {
     // dt:srv.load.record-current
     const auto records = [&] {
         mark_prefill_unconfirmed(effective);
-        log_run_start(requested);
+        log_run_start(requested, effective);
     };
     if (planning.job) {
         if (!host.accept_plan(planning.job, records)) return k_load_stopped;
@@ -272,10 +271,19 @@ void App::pair_files(RunConfig & cfg, bool weigh) {
         if (!drafts && !open) return "";
         const std::string used = lib.companion_used(kind, cfg.model_path, named);
         // dt:srv.load.draft-file-kept
-        return used.empty() && drafts ? named : used;
+        return used.empty() && drafts && !lib.draft_of_another(cfg.model_path, named) ? named : used;
     };
+    const bool named = s.has_draft_file();
     s.drafter_file = file(CompanionKind::Drafter, s.drafter_file, s.is_drafter());
     s.mtp_head = file(CompanionKind::DraftHead, s.mtp_head, s.is_mtp());
+    // The person's draft file is another model's: what places it goes with it, and with nothing else to draft
+    // with (a head of the model's own) this model runs without drafts instead of being refused.
+    // dt:srv.load.draft-file-other
+    if (named && !s.has_draft_file()) {
+        if (s.is_drafter() || !lib.probe(cfg.model_path).own_head) s.source = DraftSource::none;
+        s.drafter_on_devices = s.mtp_head_on_devices = false;
+        s.draft_device.clear();
+    }
 }
 
 void App::drop_moot_trial(RunConfig & cfg) {

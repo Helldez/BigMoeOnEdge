@@ -43,6 +43,7 @@ PplResult Session::perplexity(const PplRequest & req) {
     }
     r.n_tokens = n;
 
+    im.backend_sampler.detach();
     im.clear_memory(ctx);
     im.forget_kv_tokens();
 
@@ -194,6 +195,7 @@ DecideResult Session::decide(const DecideRequest & req) {
 
     // A decision is not a conversation turn: whatever generate() was continuing is gone once the
     // context is overwritten, so forget it rather than let a later turn diff against stale tokens.
+    im.backend_sampler.detach();
     im.chat_history.clear();
     im.forget_kv_tokens();
 

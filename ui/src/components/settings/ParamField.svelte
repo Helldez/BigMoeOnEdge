@@ -345,6 +345,8 @@
       flex-basis: 100%;
       justify-content: flex-start;
       max-width: none;
+      /* Else a menu is as wide as its longest choice, and leaves the screen. */
+      min-width: 0;
     }
     .control select {
       max-width: 100%;

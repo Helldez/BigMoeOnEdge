@@ -63,7 +63,7 @@ server/         bmoe-server: the application framework every UI speaks to (docs/
                 engine_host: the one Session, loads, the turn line, over the HostedSession seam
                 (hosted_session.h) its test drives with a scripted session; model_library: files, catalog,
                 downloads; planner_adapter: /api/plan, a change tried against it (/api/plan/try), a
-                model priced before download;
+                model priced before download; storage_memo: the storage measurements an auto load takes again;
                 hf_repo (a Hugging Face repository as a source of models, pure rules),
                 model_discover (models found at the publishers catalog/sources.json names, kept
                 and refreshed in the background: GET /api/discover),
@@ -203,6 +203,8 @@ core/
                   Session::Impl::Turn (session_turn.h) in turn_prompt, turn_decode and session_turn
                 cache_brake - the expert cache's brake: halves the budget when the run stalls and
                   the cache's own pages are being taken back, and never grows it again (pressure.md)
+                backend_sampler - on-device greedy sampling adapter over llama.cpp's public
+                  backend sampler API (llama_set_sampler / llama_get_sampled_token_ith)
                 context_fallback - what a refused context is asked for again with (a smaller device
                   cache, an unquantized V cache, a narrower graph), one remedy at a time
                 image_probe - an encoded image's size from its header alone (mtmd's own reader),

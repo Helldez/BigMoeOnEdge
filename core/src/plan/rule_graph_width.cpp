@@ -418,8 +418,8 @@ void choose_graph_width(Planning & s) {
 // every block left on the host to the card that computes it, so its copies are those bytes once a pass;
 // a decoded token reads them at the host's rate and the rest at the card's. A graph's width moves both
 // ways: narrower, its buffers leave room for more blocks, and a prompt takes more passes. The passes are
-// not rounded up, and the pass's own compute is left out: where both were measured it was no slower
-// narrower, so each errs for the wide graph, the one in force.
+// not rounded up, which errs for the wide graph, and the pass's own compute is left out, as no width
+// changes how many tokens it computes.
 double
 dense_split_seconds(const Placement & pl, const HardwareProfile & hw, const ModelProfile & m, const RequestMix & mix) {
     double upload = 0.0, device = 0.0; // the slowest card that may hold a part

@@ -72,9 +72,14 @@ void RunLog::measured(const std::string & path, const json & last_turn, Keep kee
     const double s = last_turn.value("s_per_token", 0.0);
     const double tok_s = s > 0 ? 1.0 / s : r.value("measured_tok_s", 0.0);
     const int tokens = last_turn.value("tokens", 0);
+    const double hit = last_turn.value("cache_hit_pct", -1.0);
     if (tok_s != r.value("measured_tok_s", 0.0) || tokens != r.value("tokens", 0)) {
         r["measured_tok_s"] = tok_s;
         r["tokens"] = tokens;
+        dirty_ = true;
+    }
+    if (hit >= 0.0 && hit != r.value("cache_hit_pct", -1.0)) {
+        r["cache_hit_pct"] = hit;
         dirty_ = true;
     }
     const bool first_timed = !timed_kept_ && tokens >= k_timed_tokens;

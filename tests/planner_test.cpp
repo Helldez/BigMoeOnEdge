@@ -2747,6 +2747,54 @@ int main() {
         const uint64_t in_turn = 2 * 384 * MiB; // the expert slots, held only during a prefill
         check(on.config.prefill.device == "accel",
               "prefill: a device that wins wide and agrees is armed by its own name");
+        // A device whose buffer layout cannot hold one streamed expert at a time is refused at
+        // plan time instead of being armed and dropped at load (#936, #972).
+        {
+            HardwareProfile padded = machine(1500.0, Tri::Yes);
+            padded.devices[1].addresses_one_expert = Tri::No;
+            const Plan rp = plan_run(base_cfg(), padded, mm, PlanRequest{});
+            const Decision * d = find(rp, "prefill-device");
+            check(!rp.config.prefill.enabled() && d && d->source == Source::Measured &&
+                      d->brief.find("one streamed expert") != std::string::npos &&
+                      d->reason.find("one expert at a time") != std::string::npos &&
+                      !ledger_row(rp, LedgerKind::Device) && !ledger_row(rp, LedgerKind::DeviceSlots),
+                  "prefill: a device that cannot address one expert is refused at plan time",
+                  d ? d->brief + " | " + d->reason : "no decision");
+        }
+        // Beside a device that did not survive its probe, the reason speaks for the one whose layout was
+        // read and says of the other only that it was not measured (the report of #972).
+        {
+            HardwareProfile mixed = machine(1500.0, Tri::Yes);
+            mixed.devices[1].addresses_one_expert = Tri::No;
+            ComputeDevice broken = mixed.devices[1];
+            broken.name = "accel2";
+            broken.usable = Tri::No;
+            broken.addresses_one_expert = Tri::Unknown;
+            mixed.devices.push_back(broken);
+            const Plan rp = plan_run(base_cfg(), mixed, mm, PlanRequest{});
+            const Decision * d = find(rp, "prefill-device");
+            check(!rp.config.prefill.enabled() && d && d->reason.find("accel's layout") != std::string::npos &&
+                      d->reason.find("no other device here was measured") != std::string::npos,
+                  "prefill: a layout refusal does not speak for a device that failed its probe",
+                  d ? d->reason : "no decision");
+        }
+        // When the faster device cannot address one expert, a slower device that can is still armed.
+        {
+            HardwareProfile two = machine(1500.0, Tri::Yes);
+            two.devices[1].addresses_one_expert = Tri::No;
+            ComputeDevice second = two.devices[1];
+            second.name = "accel2";
+            second.wide_matmul_gibs = 800.0;
+            second.addresses_one_expert = Tri::Yes;
+            two.devices.push_back(second);
+            const Plan rp = plan_run(base_cfg(), two, mm, PlanRequest{});
+            const Decision * d = find(rp, "prefill-device");
+            check(rp.config.prefill.device == "accel2" && d &&
+                      d->reason.find("accel was not weighed") != std::string::npos &&
+                      d->reason.find("one expert at a time") != std::string::npos,
+                  "prefill: a second addressable device is armed when the faster one cannot address one expert",
+                  d ? d->reason : "no decision");
+        }
         // A device that only computes the prompt holds none of the model between turns: on storage
         // a live mapping slows, the release stays armed, since the cores decode (the field report's
         // crash had layers on a card of its own).
@@ -3165,15 +3213,17 @@ int main() {
         src.pass_work_bytes = 300ull << 20;
         src.pass_work_half_bytes = 100ull << 20;
         src.pass_work_width = 8192;
+        src.addresses_one_expert = Tri::No;
         ComputeDevice dst;
         dst.name = "accel";
         const std::string line = device_facts_to_text(src);
         check(device_facts_from_text(line, dst), "isolated: a device's facts parse back", line);
         check(dst.shares_host_memory == Tri::Yes && dst.host_ptr_buffers == Tri::Unknown &&
                   dst.async_copies == Tri::No && dst.rebindable && dst.runs_expert_op == Tri::Yes &&
-                  dst.runs_expert_view == Tri::No && dst.needs_repack == Tri::No && dst.memory_bandwidth_gibs == 63.5 &&
-                  dst.identity_ok == Tri::Yes && dst.host_ptr_verified == Tri::No && dst.split_seconds == 0.000125 &&
-                  dst.graph_splits == 96 && dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
+                  dst.runs_expert_view == Tri::No && dst.addresses_one_expert == Tri::No &&
+                  dst.needs_repack == Tri::No && dst.memory_bandwidth_gibs == 63.5 && dst.identity_ok == Tri::Yes &&
+                  dst.host_ptr_verified == Tri::No && dst.split_seconds == 0.000125 && dst.graph_splits == 96 &&
+                  dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
                   dst.buffers_locked == Tri::Yes && dst.upload_gibs == 24.25 && dst.upload_host_buffer_gibs == 25.5 &&
                   dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25 && dst.private_memory_total == (1ull << 30) &&
                   dst.private_memory_free == (768ull << 20) && dst.buffer_max_bytes == (512ull << 20) &&
@@ -3187,7 +3237,7 @@ int main() {
                   untouched.memory_bandwidth_gibs == 7.0,
               "isolated: half a line changes nothing");
         std::string old_line = line;
-        old_line.replace(old_line.find("v=7"), 3, "v=6");
+        old_line.replace(old_line.find("v=8"), 3, "v=7");
         check(!device_facts_from_text(old_line, untouched), "isolated: a line of another version is not applied");
         check(!device_facts_from_text("", untouched) && !device_facts_from_text("garbage in the stream", untouched),
               "isolated: nor does noise");
@@ -3206,6 +3256,7 @@ int main() {
                 return false;
             }
             ComputeDevice m = src;
+            m.addresses_one_expert = Tri::Yes;
             facts = device_facts_to_text(m);
             return true;
         });
@@ -5509,6 +5560,55 @@ int main() {
                               std::to_string(settled.config.trial.spec_side) + " spec side, " +
                               std::to_string(settled.config.trial.staging_side) + " staging side");
                 }
+                // Discrete GPU Load 1: device_tier == 1, width_side, and staging_side all yield to MTP;
+                // without MTP, device_tier == 1 remains; if MTP fails to open, replan falls back to the
+                // undrafted device cache.
+                {
+                    RunConfig long_ctx = base_cfg();
+                    long_ctx.n_ctx = 16384;
+                    Placement wide = half;
+                    wide.compute_width = 8192;
+                    wide.device_compute_per_token = 1 * MiB;
+                    wide.device_compute_bytes = (uint64_t) wide.compute_width * wide.device_compute_per_token;
+                    wide.host_compute_per_token = 512 * KiB;
+                    wide.raw_host_compute_bytes = (uint64_t) wide.compute_width * wide.host_compute_per_token;
+                    HardwareProfile h = hb;
+                    h.devices[0].upload_host_buffer_gibs = 25.0;
+                    PlanRequest keep;
+                    keep.measure_knobs = true;
+
+                    ModelProfile l1_headed = model;
+                    l1_headed.has_mtp = true;
+                    const Plan l1 = plan_run(long_ctx, h, l1_headed, wide, keep, PlannerPolicy::defaults());
+                    check(l1.config.moe.device_cache_mb > 0 && l1.config.spec.is_mtp() &&
+                              l1.config.trial.spec_side == KnobTrialConfig::spec_side_head &&
+                              l1.config.trial.device_tier == -1 && l1.config.trial.width_side == -1 &&
+                              l1.config.trial.staging_side == -1 && validate(l1.config).ok,
+                          "mtp load 1, discrete GPU: arms MTP immediately and clears device_tier/width/staging",
+                          "cache=" + std::to_string(l1.config.moe.device_cache_mb) + " spec=" +
+                              l1.config.spec.source_name() + " spec_side=" + std::to_string(l1.config.trial.spec_side) +
+                              " tier=" + std::to_string(l1.config.trial.device_tier) +
+                              " width=" + std::to_string(l1.config.trial.width_side) + " staging=" +
+                              std::to_string(l1.config.trial.staging_side) + "; " + validate(l1.config).error);
+
+                    ModelProfile l1_headless = model;
+                    l1_headless.has_mtp = false;
+                    const Plan headless = plan_run(long_ctx, h, l1_headless, wide, keep, PlannerPolicy::defaults());
+                    check(headless.config.moe.device_cache_mb > 0 && !headless.config.spec.enabled() &&
+                              headless.config.trial.device_tier == 1,
+                          "mtp load 1, discrete GPU without head: device_tier == 1 stays armed",
+                          "tier=" + std::to_string(headless.config.trial.device_tier));
+
+                    ModelProfile l1_unviable = l1_headed;
+                    l1_unviable.knobs.spec_unviable = MeasuredKnobs::unviable_max;
+                    const Plan recover = plan_run(long_ctx, h, l1_unviable, wide, keep, PlannerPolicy::defaults());
+                    check(recover.config.moe.device_cache_mb > 0 && !recover.config.spec.enabled() &&
+                              recover.config.trial.device_tier == 1 && validate(recover.config).ok,
+                          "mtp load 1, discrete GPU unviable draft: falls back to undrafted device cache",
+                          "cache=" + std::to_string(recover.config.moe.device_cache_mb) +
+                              " spec=" + recover.config.spec.source_name() + " tier=" +
+                              std::to_string(recover.config.trial.device_tier) + "; " + validate(recover.config).error);
+                }
                 // The copy timed: the next load serves the mapping and times it.
                 const Plan second = staged_on(25.0, 66.0, 0.0);
                 check(second.config.moe.expert_host_buffer.empty() && second.config.trial.staging_side == 0 &&
@@ -6672,6 +6772,57 @@ int main() {
               d ? d->reason : "no decision");
         check(!first.config.fallback || !first.config.fallback->spec.enabled(),
               "device-cache draft: the stream behind the device does not draft");
+
+        // Unified memory Load 1 (no device_cache_tps, unconfirmed device answer): MTP still arms on Load 1
+        // alongside answer_device, while fallback (CPU stream) stays undrafted; Load 2 stays settled.
+        {
+            ModelProfile uma_l1 = model;
+            uma_l1.has_mtp = true;
+            const Plan l1 = plan_on(long_ctx, uma_l1, keep);
+            check(on_cache(l1) && l1.config.spec.is_mtp() &&
+                      l1.config.trial.spec_side == KnobTrialConfig::spec_side_head &&
+                      l1.config.trial.device_tier == -1 && l1.config.trial.answer_device == acc.name &&
+                      (!l1.config.fallback || !l1.config.fallback->spec.enabled()) && validate(l1.config).ok,
+                  "mtp load 1, unified memory: arms MTP alongside answer_device, stream fallback undrafted",
+                  "cache=" + std::to_string(l1.config.moe.device_cache_mb) + " spec=" + l1.config.spec.source_name() +
+                      " spec_side=" + std::to_string(l1.config.trial.spec_side) +
+                      " tier=" + std::to_string(l1.config.trial.device_tier) +
+                      " answer=" + l1.config.trial.answer_device + "; " + validate(l1.config).error);
+
+            ModelProfile uma_l2 = uma_l1;
+            uma_l2.knobs.device_cache_tps = 24.0;
+            uma_l2.knobs.device_cache_draft_tps = 34.0;
+            uma_l2.knobs.spec_tps = 34.0;
+            uma_l2.knobs.no_spec_tps = 24.0;
+            uma_l2.knobs.set_device_answer(acc.name, 1);
+            const Plan l2 = plan_on(long_ctx, uma_l2, keep);
+            check(on_cache(l2) && l2.config.spec.is_mtp() && l2.config.trial.spec_side == -1 &&
+                      l2.config.trial.device_tier == -1 && l2.config.trial.width_side == -1 &&
+                      l2.config.trial.staging_side == -1 && l2.config.trial.answer_device.empty() &&
+                      validate(l2.config).ok,
+                  "mtp load 2, unified memory: settled with all trials and answer_device cleared",
+                  std::string("spec=") + l2.config.spec.source_name() +
+                      " spec_side=" + std::to_string(l2.config.trial.spec_side) + " tier=" +
+                      std::to_string(l2.config.trial.device_tier) + " answer=" + l2.config.trial.answer_device);
+
+            // External draft files wait for Load 2 during an unconfirmed answer_device check so peak RAM
+            // beside the CPU reference context stays bounded.
+            ModelProfile ext_head_m = model;
+            ext_head_m.has_mtp = false;
+            ext_head_m.mtp_head_file = {"/m/mtp-head.gguf", 600 * MiB};
+            const Plan ext_head = plan_on(long_ctx, ext_head_m, keep);
+            check(on_cache(ext_head) && !ext_head.config.spec.enabled() && ext_head.config.trial.device_tier == 1 &&
+                      ext_head.config.trial.answer_device == acc.name,
+                  "mtp load 1, unified memory: external mtp_head_file waits for Load 2 during answer_device");
+
+            ModelProfile ext_dft_m = model;
+            ext_dft_m.has_mtp = false;
+            ext_dft_m.drafter = {"/m/drafter.gguf", 900 * MiB, 5, 5};
+            const Plan ext_dft = plan_on(long_ctx, ext_dft_m, keep);
+            check(on_cache(ext_dft) && !ext_dft.config.spec.enabled() && ext_dft.config.trial.device_tier == 1 &&
+                      ext_dft.config.trial.answer_device == acc.name,
+                  "mtp load 1, unified memory: external drafter waits for Load 2 during answer_device");
+        }
 
         // A head in a file of its own, paired by the front-end: the same side, armed naming the file.
         {

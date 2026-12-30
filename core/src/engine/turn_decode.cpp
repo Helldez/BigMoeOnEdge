@@ -159,9 +159,22 @@ bool Session::Impl::Turn::begin_decode() {
 // pays for masking the whole vocabulary and choosing again. Greedy, that is still argmax over what
 // the grammar allows, and with no grammar it is exactly the old path.
 llama_token Session::Impl::Turn::sample(int32_t row) {
-    const float * lg = llama_get_logits_ith(ctx, row);
+    llama_token t = LLAMA_TOKEN_NULL;
+    const float * lg = nullptr;
     llama_sampler * chain = sampler();
-    llama_token t = chain ? llama_sampler_sample(chain, ctx, row) : argmax(lg, im.n_vocab);
+    if (im.backend_sampler.active()) {
+        t = im.backend_sampler.read_token(ctx, row);
+        if (t != LLAMA_TOKEN_NULL) {
+            if (reasoning_budget.active()) {
+                const llama_token f = reasoning_budget.forced();
+                if (f != LLAMA_TOKEN_NULL) t = f;
+            }
+            reasoning_budget.accept(t);
+            return t;
+        }
+    }
+    lg = llama_get_logits_ith(ctx, row);
+    t = chain ? llama_sampler_sample(chain, ctx, row) : argmax(lg, im.n_vocab);
     // A reasoning span past its budget is closed by the template's own close, one token at a time,
     // whatever the model would have chosen (common_sampler's reasoning-budget sampler). The draw
     // above still ran, so a seeded chain advances as it would have.
@@ -318,7 +331,11 @@ bool Session::Impl::Turn::accept(Step & s) {
     if (req.n_probs > 0) confirmed_probs.push_back(tok_probs);
     llama_sampler * const chain = sampler(); // null: greedy, a draft is checked against the argmax
     for (int i = 0; i < s.n_draft; ++i) {
-        const llama_token want = chain ? draw_draft(s, i) : argmax(llama_get_logits_ith(ctx, i), im.n_vocab);
+        llama_token want = chain                         ? draw_draft(s, i)
+                           : im.backend_sampler.active() ? im.backend_sampler.read_token(ctx, i)
+                                                         : argmax(llama_get_logits_ith(ctx, i), im.n_vocab);
+        if (want == LLAMA_TOKEN_NULL && !chain && im.backend_sampler.active())
+            want = argmax(llama_get_logits_ith(ctx, i), im.n_vocab);
         if (want == LLAMA_TOKEN_NULL) return false; // the draw failed the turn
         // dt:req.accept
         if (want != im.draft_buf[i]) break;
@@ -573,7 +590,7 @@ bool Session::Impl::Turn::decode(const std::function<void(const TokenMetrics &)>
         // that rejected a draft already took that row's token, and it is not drawn twice.
         n_past += 1 + s.n_acc;
         const int32_t row = s.wide ? s.n_acc : -1;
-        logits = llama_get_logits_ith(ctx, row);
+        logits = im.backend_sampler.active() ? nullptr : llama_get_logits_ith(ctx, row);
         if (s.drawn != LLAMA_TOKEN_NULL)
             tok = s.drawn;
         else if (!sample_next(row))

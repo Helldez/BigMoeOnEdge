@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -130,6 +131,14 @@ struct TokenMetrics {
     bool has_logprobs = false;
     float logprob = 0.0f;
     std::vector<TokenLogprob> top_logprobs;
+};
+
+// A template that cannot turn reasoning off. The budget is applied only when the
+// rendered turn supplies usable delimiters for the sampler.
+struct ThinkingFallback {
+    int budget_tokens;
+    std::string effort;
+    bool budget_applied;
 };
 
 struct RunSummary {
@@ -307,6 +316,12 @@ struct RunSummary {
     // that the headline rate does not show — compare it against s_per_token before believing a
     // speculated run is faster.
     double mtp_draft_s_per_token = 0.0;
+
+    // What a caller waits for a token, and the rate that makes: the decode and the drafting beside it.
+    // The figures above stay the decode's own, which is what a run is attributed and compared on.
+    double served_s_per_token() const { return s_per_token + mtp_draft_s_per_token; }
+    double served_tokens_per_second() const { return served_s_per_token() > 0 ? 1.0 / served_s_per_token() : 0.0; }
+    double served_seconds() const { return gen_seconds + mtp_draft_s_per_token * (double) n_generated; }
     // Flash MiB the drafting passes streamed, as a subset of moe_read_mib. The MTP block is a MoE
     // layer of its own, so the head has an I/O cost and not just a compute one. Subtracting this
     // from the run's total is what splits the growth in bytes/token under speculation into its two
@@ -349,6 +364,8 @@ struct RunSummary {
     long long route_ahead_gemv_jobs = 0;
     long long route_ahead_issue_ns = 0; // eval-thread cost of issuing the early reads
     long long route_ahead_wd_ns = 0;    // eval-thread cost of the sampled fresh-gate watchdog
+
+    std::optional<ThinkingFallback> thinking_fallback;
 };
 
 // What this run IS: the model and the configuration every row below it was produced under.

@@ -256,6 +256,13 @@ bool Session::Impl::create_contexts(Opening & o) {
     // every run at this cap, and leaving it to the prefill device made the run reserve 2028 MiB where
     // the ledger had 436.
     cparams.n_outputs_max = (uint32_t) PrefillDeviceConfig::max_outputs;
+    // Backend sampling writes one token per output row in a speculative verify batch; size the
+    // per-sequence output cap to fit 1 + draft_max rows when speculation is enabled.
+    if (cfg.spec.enabled()) {
+        const uint32_t need_out = (uint32_t) std::max(1, 1 + cfg.spec.draft_max);
+        cparams.n_outputs_max = std::max(cparams.n_outputs_max, need_out);
+        cparams.n_outputs_max_per_seq = std::max<uint32_t>(1, need_out);
+    }
     // Rejecting a draft means rewinding the KV to the last accepted position. With recurrent-state
     // snapshots the rewind is a cheap restore; without them llama.cpp has to fall back to replaying
     // the sequence, which would hand back exactly the decode the speculation just saved.

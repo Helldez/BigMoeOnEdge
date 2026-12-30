@@ -105,7 +105,7 @@ static void log_answer(const RunSummary & sum, bool cancelled) {
     log_printf(LogLevel::Info,
                "answer%s: %d tokens at %.1f tok/s, prompt %d tokens prefilled in %.1f s (%.0f tok/s, %.0f MiB "
                "read), context %d tokens, experts %.0f MiB read%s",
-               cancelled ? " (cancelled)" : "", sum.n_generated, sum.tokens_per_second, sum.n_prompt,
+               cancelled ? " (cancelled)" : "", sum.n_generated, sum.served_tokens_per_second(), sum.n_prompt,
                sum.prefill_seconds, sum.prefill_seconds > 0 ? sum.n_prompt / sum.prefill_seconds : 0.0,
                sum.prefill_read_mib, sum.n_past, sum.moe_read_mib,
                sum.cache_hit_pct >= 0 ? (", cache hit " + std::to_string((int) (sum.cache_hit_pct + 0.5)) + "%").c_str()
@@ -784,7 +784,8 @@ ChatOutcome EngineHost::chat(const ChatRequest & req,
         // The decode's own hit rate, the figure the plan credits; the session-cumulative one also
         // counts every prompt and earlier turn.
         const double hit = sum.cache_hit_decode_pct >= 0.0 ? sum.cache_hit_decode_pct : sum.cache_hit_pct;
-        last_turn_ = json{{"s_per_token", sum.s_per_token}, {"cache_hit_pct", hit}, {"tokens", sum.n_generated}};
+        last_turn_ =
+            json{{"s_per_token", sum.served_s_per_token()}, {"cache_hit_pct", hit}, {"tokens", sum.n_generated}};
     }
     log_answer(sum, out.result.cancelled);
     bus_.publish("done", summary_json(out.result.summary, out.result.cancelled));

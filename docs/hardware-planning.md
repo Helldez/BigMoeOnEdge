@@ -424,7 +424,7 @@ anyone looked at all, so the plan keeps three answers apart: *this machine has n
 
 None of this writes a backend or forks one. Every backend comes from ggml; the planning rules ask
 about **properties** — `shares_host_memory`, `host_buffer`, `host_ptr_buffers`, `needs_repack`,
-`runs_expert_op`, `runs_expert_view`, `identity_ok` — and never infer hardware from a name. An adapter may match a
+`runs_expert_op`, `runs_expert_view`, `addresses_one_expert`, `identity_ok` — and never infer hardware from a name. An adapter may match a
 backend's public device description to a native API's device identity before recording a property,
 as the Metal memory-topology probe does above. That is how an NPU with two native quant formats
 excludes itself without a line in the rules written for it.
@@ -1034,9 +1034,9 @@ whole at 4096 (decode 133.6 to 147.3 tok/s, a 4.6k prefill 5277 to 6190 tok/s,
 A dense model split between a card and the host has the same trade, without a cache in it
 (`dense_split_seconds`): a narrower graph leaves the card room for more layers, and copies the layers
 left on the host once more for every pass a prompt takes. The fitter is asked at each halving of the
-width, each placement is priced on the request mix from the probed rates, and a narrower one is taken only
-where the request is faster by the usual 10%. A model that nearly fits wins many layers and is narrowed; one
-far larger than the card wins two or three and keeps the wide graph. Measured on an 8 GB card (RTX 5060
+width and each placement is priced on the request mix from the probed rates; the widest one no other
+beats by the usual 10% is taken. A model that nearly fits wins many layers and is narrowed; one far
+larger than the card wins two or three and keeps the wide graph. Measured on an 8 GB card (RTX 5060
 class) behind PCIe 3 x8, a 4-core desktop processor, a 12B dense model in UD-Q4_K_XL (6.9 GiB, 48
 layers), widths set by hand:
 
@@ -1049,8 +1049,25 @@ layers), widths set by hand:
 | 16384 | 8192 | 25 | 4.4 s | | 4.8 |
 | 16384 | 1024 | 41 | 3.9 s | | 13.4 |
 
-A dense model whole on the card keeps its width: it has no layer to win. The rule itself has not been timed
-on a card yet, nor has a model far larger than one.
+The plan's own choice against 0.60.0 on another 8 GB card (RTX 3070 class, 10 cores of a server
+processor, Linux), the same 12B model and a 30B dense one in UD-Q4_K_XL (14.6 GiB, 52 layers). The
+choice then was the narrowest width that won by 10%, not the widest within it, so 512 below may now be
+1024:
+
+| Model | Context | Width | Layers on the card | 4.4k-token prompt | 24k-token prompt | Decode after each (tok/s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12B | 16384 | 8192 | 26 | 4.4 s | | 3.8 |
+| 12B | 16384 | 512 | 43 | 4.3 s | | 13.0 |
+| 12B | 131072 | 8192 | 10 | 5.4 s | 24.3 s | 2.4 / 1.9 |
+| 12B | 131072 | 512 | 35 | 6.3 s | 31.4 s | 6.8 / 6.5 |
+| 30B | 16384 | 8192 | 13 | 10.7 s | | 1.3 |
+| 30B | 16384 | 4096 | 18 | 11.2 s | | 1.5 |
+| 30B | 131072 | 8192 | 6 | 10.6 s | 38.6 s | 1.4 / 1.4 |
+| 30B | 131072 | 4096 | 14 | 11.0 s | 39.4 s | 1.7 / 1.6 |
+
+A narrower graph can read a long prompt later, as the 12B one does at 512, and is taken for what the
+answer wins back. A dense model whole on the card keeps its width: it has no layer to win. A model several
+times the card's size was only simulated: it keeps the wide graph.
 
 Where the whole model fits, the fitter leaves llama.cpp's own "every layer" (`n_gpu_layers = -1`) in
 the placement, and every rule reads that as layers on a device, as it reads a count. Until 0.45.1
@@ -1177,6 +1194,10 @@ memory ([A model held in memory, on a device that shares it](#a-model-held-in-me
 asks the caller nothing. It costs about a second of a load already measured in seconds - 6.3 to 6.9
 on the desktop it was validated on - against a lane count worth 12% of every token afterwards.
 `--no-probe-io` opts out for a caller that must not touch the drive at all.
+
+On a phone with slow storage it costs far more, so the server keeps what it measured on a model file
+while it runs, and an auto load of that file plans from it (`AutoPlanOptions::known_storage`). A plan
+a person asks for always measures.
 
 It reads the file the experts are in (`ModelProfile::expert_file`), which on a model split into
 shards is not the file the caller names: the first shard can be metadata alone. Read there, an 85

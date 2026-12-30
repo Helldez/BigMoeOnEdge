@@ -112,7 +112,8 @@ export interface Info {
   version: string;
   overlap_available: boolean;
   planner_available: boolean;
-  host: { ram_total_mib: number; ram_available_mib: number; cpu_threads: number; backend_warnings?: string[] };
+  /** `name`: the computer's own, "" when it has none to tell (absent from an older server). */
+  host: { name?: string; ram_total_mib: number; ram_available_mib: number; cpu_threads: number; backend_warnings?: string[] };
   state: ServerState;
   error: string;
   model: ModelInfo | null;
@@ -257,6 +258,17 @@ export interface ModelFacts {
   size_text: string;
 }
 
+/** One non-default or operator-pinned setting that a run used (`GET /api/runs`). */
+export interface RunSetting {
+  key: string;
+  label: string;
+  group?: string;
+  group_label?: string;
+  value_text: string;
+  default_text?: string;
+  source?: 'user' | 'plan' | 'auto' | 'launch' | (string & {});
+}
+
 /** One run this server made (`GET /api/runs`). */
 export interface RunEntry {
   /** What `POST /api/runs/load` takes (absent from an older server). */
@@ -268,7 +280,9 @@ export interface RunEntry {
   predicted_tok_s?: number;
   measured_tok_s: number;
   tokens: number;
+  cache_hit_pct?: number;
   changed: { key: string; label: string; value_text: string }[];
+  non_default?: RunSetting[];
   /** The run the loaded model is. */
   current?: boolean;
   /** Its model's file is still there, so it can be loaded again. */
@@ -333,6 +347,8 @@ export interface PlanProgress {
 }
 
 export interface Config {
+  /** Resolved Thinking switch for the built-in agent. Absent on servers without the budget fallback. */
+  agent_think?: boolean;
   values: Record<string, ParamValue>;
   user_keys: string[];
   /** The keys the server was launched with (also in `user_keys`); absent from an older server. */
@@ -698,6 +714,8 @@ export interface TokenEvent {
   cpu_ms: number;
   dense_resident_frac: number;
   mtp_batch: number;
+  /** The part of wall_ms spent drafting beside the decode, on a pass's first token; absent from an older server. */
+  mtp_draft_ms?: number;
   /** The mean of the CPU's thermal sensors in °C; absent where the platform publishes none. */
   cpu_temp_c?: number;
 }

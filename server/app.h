@@ -24,6 +24,7 @@
 #include "server.h"
 #include "server_options.h"
 #include "settings_store.h"
+#include "storage_memo.h"
 #include "update_service.h"
 
 #include "bmoe/model_records.h"
@@ -54,6 +55,8 @@ struct App {
     // gigabytes of uncached reads - so two at once measure each other, and nothing below them was
     // written to be entered twice.
     std::mutex measure_m;
+    // What the storage probe measured on each model file. Under measure_m.
+    StorageMemo storage_memo;
     // One load at a time, from "unload the old model" to "the loader has the new one": a second
     // request waits its turn instead of planning for a machine the first is still changing.
     std::mutex load_m;
@@ -107,7 +110,7 @@ struct App {
     void keep_check(const std::string & id, const json & facts);
 
     // A run begins: what it is and how it was set up, kept for GET /api/runs and for loading it again.
-    void log_run_start(const RunConfig & requested);
+    void log_run_start(const RunConfig & requested, const RunConfig & effective);
 
     // Load the run `run` (RunLog::find) again as it was, without measuring anything: its settings set
     // again (the operator's values it ran with, those set since dropped; what the server was launched
@@ -137,7 +140,7 @@ struct App {
         const Embedding & embedding);
 
     // The planner, the engine's own unless a test put another in (Embedding).
-    std::function<PlanOutcome(const RunConfig &)> plan_fn;
+    std::function<PlanOutcome(const RunConfig &, const PlanInputs &)> plan_fn;
 
     // A load's fallback (fallback_for) runs on the host's loader thread and reaches into the members
     // declared after the host (the routing store): the loader is joined while they are all alive.
@@ -192,7 +195,10 @@ struct App {
 
     // A measurement, with each stage announced as it starts (`plan_progress` events) and its end, so
     // a UI says which probe is running rather than waiting blind. The caller holds measure_m.
-    PlanOutcome measure_plan(const EngineHost::LoadJob & job);
+    // `reuse_storage`: take what this server already measured on this model's file instead of reading the
+    // drive again. An auto load does, since on a phone it is most of the wait; a plan a person asks for
+    // does not.
+    PlanOutcome measure_plan(const EngineHost::LoadJob & job, bool reuse_storage);
 
     // A client on the network names a model in a folder this server lists models from (the models
     // folder, the --scan-dir ones) and nowhere else: it may not have the server open any file its

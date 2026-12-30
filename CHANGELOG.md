@@ -10,9 +10,84 @@ Semantic Versioning.
 - **A dense model that does not quite fit the card puts more of its layers there** (#981). Its graph kept 8192
   tokens a pass, and at a long context the buffers took the room of most layers. The plan now asks the capacity
   fitter at narrower widths and takes one where a request is priced faster by 10%, counting what each extra pass
-  of a prompt copies to the card. On an 8 GB card with a 12B model and a 131072 context, 1024 tokens set by hand placed 32
-  layers instead of 10, read a prompt as fast and answered at 7.6 tok/s instead of 3.1. A model far larger than
-  the card, one whole on it and a width set by hand are unchanged.
+  of a prompt copies to the card. Measured on an 8 GB card against 0.60.0: a 12B model at a 16384 context answers
+  at 13.0 tok/s instead of 3.8 with the same prompt time, and a 30B one at 131072 at 1.7 instead of 1.4. A model
+  far larger than the card, one whole on it and a width set by hand are unchanged.
+
+## [0.61.0] - 2026-12-30
+
+### Added
+- **The web UI says which computer it is on** (#953): its name under the app's, in the sidebar, and first in the
+  browser tab's title, so several servers open side by side can be told apart. It is the name given to the computer
+  where the system keeps one, else its network name. `GET /api/info` has it as `host.name`.
+- **The browser tab says when its computer is working** (#953): a `●` leads the tab's title while the model answers,
+  whoever asked, so a row of tabs shows which computers are busy without opening each one.
+- **A run says what it ran with** (#975). Each of the last runs (Models, Plan) has a Details button on the web,
+  Android and iOS UIs: every setting the model opened with that is not the default, beside the default, and who
+  chose it (you, the plan, a launch flag, the server's own rules). `GET /api/runs` carries it as `non_default`, with
+  the answer's `cache_hit_pct`, and keeps 24 runs instead of 12. A value past 120 characters is cut short in the
+  list; the web UI shows it whole on hover.
+- **On-device greedy sampling (`BackendSampler`).** Eligible greedy turns (no grammar, logprobs, logit bias, or penalties) attach a greedy chain via `llama_set_sampler` and read tokens via `llama_get_sampled_token_ith` instead of copying full-vocabulary FP32 logits back to the host, on both plain and speculative verify batches. Uses public llama.cpp APIs only.
+
+### Changed
+- **Loading a model again no longer measures the storage again.** The server keeps what the storage probe
+  measured on a model file while it runs, and an auto load of the same file (same size and modification
+  time) plans from it. A plan asked for (`GET /api/plan`) still measures every time, and `bmoe-cli` is
+  unchanged. By @yranjan06 (#959).
+
+### Fixed
+- **Connect edits YAML settings written in braces** (#966). An agent's settings file whose whole content, or
+  whose `providers`, is in YAML's flow style (`{providers: {other: {...}}}`), as Oh My Pi's `models.yml` can be,
+  was refused with "the settings are not a YAML mapping". In two layouts, everything in braces on one line and
+  braces opening on the line below their key, Connect went ahead and added a block after them, which left a file the
+  agent could not read (the copy it keeps beside the file was intact). The key now goes inside the braces, and
+  Disconnect gives the file back byte for byte. YAML the editor does not read (anchors, tags) is still refused and
+  left as it is.
+- **Thinking off limits reasoning when the template cannot switch it off** (#938). The engine
+  closes the reasoning span immediately and uses the lowest available effort unless you set a
+  budget or level. The API reports the fallback, and the chat says it once in a conversation. The phone apps
+  show the Thinking switch for these models too, so it can be turned back on. By @SficPan (#950).
+- **The desktop app says in its window when the server had to take another port** (#638). The notice was a
+  system notification alone, easy to miss; the status bar shows it now until it is dismissed. By @NginxL (#836).
+- **The Android engine's notification no longer looks like a download** (#869). It stood under the
+  system's download icon, an endless animation, for as long as the engine ran, model or not. It
+  carries the app's mark now, a still icon; a model's download keeps the download icon while it runs.
+  Whether the animation is the processor use reported in #869 is not confirmed.
+- **The real-layer device probe matches llama.cpp's routing-index layout.** It built routing indices
+  as contiguous `[k, n_tokens]` tensors instead of 2-D views strided by the expert count as
+  `ggml_argsort_top_k` produces, which crashed OpenCL on IQ-quantized MoE experts (#972). The cause is
+  read in the code and a test holds the layout; the run on that GPU is still owed.
+- **The planner refuses a prefill device whose buffer layout cannot address one streamed expert at a
+  time.** Using the same geometric check as the prefill arena, `--auto` leaves incompatible devices
+  out at plan time with the reason instead of arming them and falling back at load (#936, #972).
+- **The speed shown with a draft counts the time spent drafting.** The web, Android and iOS UIs, the server's log, its
+  `timings` and the measured speed of the last runs divided the tokens by the decode's time alone, so an answer written
+  with a draft (MTP, DFlash, n-gram) read faster than it arrived. `tok_s` and a token's `wall_ms` now hold both, and the
+  token event carries the drafting on its own as `mtp_draft_ms`. The same answer takes the same time as before; only the
+  figure is lower. Without a draft nothing changes. The CLI's summary and CSV keep the decode's rate, with the effective one
+  on the line below.
+- **Live decode speed, bandwidth and wait metrics now agree with the answer average under speculative decoding** (#973).
+  When a verify decode confirmed several tokens (`mtp_batch > 1`), the web, Android and iOS UIs divided one token by
+  the batch's `wall_ms` and fed the zeroed carry-along rows (`wall_ms = 0`) into the live EMAs and sparklines (and
+  `scripts/bench-analyze.py` computed per-token percentiles without `mtp_batch`). Live consumers now compute
+  `(1000 * mtp_batch) / wall_ms` on timed rows only, advance web EMAs as ratios of smoothed token/time/byte sums,
+  scale live mobile breakdowns per token, and skip carry-along rows for rates while still updating state fields. The
+  speed under an answer being written on Android is the same ratio: it averaged each pass's rate, which read high
+  when passes confirm different numbers of tokens.
+- **A draft file named for another model no longer stops a load** (#975). Settings are one set for every model, so
+  the draft model or the draft head chosen for one went to the next, which refused to load. A draft file whose header
+  proves it another model's (its vocabulary, width, architecture or layers) is now left out, as a projector or an
+  adapter is, and the settings say so (`unmet`); a missing file is still refused by name.
+- **The list of runs shows a file by its name** (#975): a projector, adapter or draft file a person set was listed
+  with its folder.
+- **On Android, buttons no longer squeeze the text they stand beside.** In the last runs, with Details added, the
+  model's name had no width left and its date broke at every letter. On every screen a button now goes under its text
+  when the text would keep less than half the width, and several buttons take wrapping lines of their own, whatever
+  the screen's width or the type's size. The Details button itself read `machine.runs.details` on Android and iOS:
+  `scripts/words.py` missed a word picked inside the call, and its check now fails on one.
+- **On a phone's browser, menus and folder paths stay on the screen.** In Settings, Engine, a menu was as wide as its
+  longest choice, and in Models the path of the downloads folder ran past the edge.
+- **A device expert cache now unlocks speculative drafting (MTP / paired drafter) from Load 1** when the model offers a draft and the front-end keeps measured records. Pending graph-width (`width_side`), staging (`staging_side`), and priced device-cache (`device_tier == 1`) trials yield to the draft, and on an unconfirmed unified-memory `answer_device` check only an inline MTP head arms on Load 1 (external head/drafter files wait for Load 2 so peak RAM beside the CPU reference stays bounded); the load's `draft_off` windows record both `no_spec_tps` and `device_cache_tps` (plus `device_cache_draft_tps`), and if the draft fails to open the replan falls back to the undrafted device cache.
 
 ## [0.60.0] - 2026-12-25
 
@@ -90,6 +165,11 @@ Semantic Versioning.
   how many older messages the model can no longer see; the transcript is kept. The system
   prompt and latest turn stay, and loading a larger context tries the full transcript again.
   Coding clients still receive their usual context error. By @GotinhaAzul (#955).
+
+### Known limits
+- **Decode on some integrated GPUs through Vulkan is slower than in 0.59** (#968): 19% on the one measured, an AMD
+  Vega on Windows, from a fused expert kernel of the new llama.cpp. The output is correct. Until upstream fixes it,
+  `GGML_VK_DISABLE_FUSION=1` set before the engine starts avoids it ([docs/backends.md](docs/backends.md)).
 
 ## [0.59.0] - 2026-12-20
 

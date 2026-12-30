@@ -120,6 +120,8 @@
   }
   .folders p {
     margin: 0;
+    /* A path is one long word, and a paragraph here is as wide as its longest. */
+    overflow-wrap: anywhere;
   }
   .actions,
   .row {

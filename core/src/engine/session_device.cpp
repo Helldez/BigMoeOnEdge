@@ -41,6 +41,7 @@ bool Session::Impl::arm_device_cache(Opening & o) {
     draft_driver.reset();
     if (leave_lost_contexts())
         return o.fail("a compute backend stopped answering while the model opened: start the engine again");
+    backend_sampler.detach();
     ctx_dft.reset();
     cache_fill.reset();
     ctx.reset();

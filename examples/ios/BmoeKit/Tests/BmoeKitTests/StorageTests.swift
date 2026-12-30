@@ -78,4 +78,35 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(t.breakdown.computeMs, 100)
         XCTAssertEqual(t.step, 9)
     }
+
+    func testSpeculativeBatchesScaleRateAndCarryAlongRowsPreservePassMetrics() throws {
+        var t = Telemetry()
+        t.computeThreads = 4
+        t.busyThreads = 4
+        t.apply(token: try JSON(parsing: #"{"step":1,"wall_ms":90,"flash_wait_ms":18,"mgmt_ms":3,"cpu_ms":240,"cache_hit_pct":70,"mtp_batch":3}"#))
+        XCTAssertEqual(t.mtpBatch, 3)
+        XCTAssertEqual(t.rate, 1000 * 3 / 90, accuracy: 1e-9)
+        t.apply(token: try JSON(parsing: #"{"step":2,"wall_ms":0,"flash_wait_ms":0,"mgmt_ms":0,"cpu_ms":0,"cache_hit_pct":75,"mtp_batch":3}"#))
+        XCTAssertEqual(t.step, 2)
+        XCTAssertEqual(t.cacheHitPct, 75)
+        XCTAssertEqual(t.wallMs, 90)
+        XCTAssertEqual(t.rate, 1000 * 3 / 90, accuracy: 1e-9)
+        let b = t.breakdown
+        XCTAssertEqual(b.wallMs, 30, accuracy: 1e-9)
+        XCTAssertEqual(b.flashWaitMs, 6, accuracy: 1e-9)
+        XCTAssertEqual(b.mgmtMs, 1, accuracy: 1e-9)
+        XCTAssertEqual(b.computeMs, 20, accuracy: 1e-9)
+        XCTAssertEqual(b.unattributedMs, 3, accuracy: 1e-9)
+    }
+
+    func testDraftingIsInTheSpeedAndNotInTheCpuOccupancy() throws {
+        var t = Telemetry()
+        t.computeThreads = 4
+        t.busyThreads = 4
+        t.apply(token: try JSON(parsing: #"{"step":1,"wall_ms":150,"mtp_draft_ms":60,"cpu_ms":360,"mtp_batch":3}"#))
+        XCTAssertEqual(t.tokensPerSecond, 20, accuracy: 1e-9)
+        XCTAssertEqual(t.breakdown.cpuBusyPct, 100, accuracy: 1e-9)
+        t.apply(done: try JSON(parsing: #"{"tokens":3,"tok_s":20,"mtp_draft_s_tok":0.02,"cpu_s_tok":0.12}"#))
+        XCTAssertEqual(t.breakdown.cpuBusyPct, 100, accuracy: 1e-9)
+    }
 }
