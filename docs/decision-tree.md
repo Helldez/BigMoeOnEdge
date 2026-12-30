@@ -1046,7 +1046,7 @@ flowchart TD
     plan_placement["<b>plan.placement</b><br/>Apply the fitter's placement"]
     plan_layers_home["<b>plan.layers-home</b><br/>Price bringing the split layers home to the host"]
     plan_staging["<b>plan.staging</b><br/>Copy the experts into the device's host buffer"]
-    plan_staging_drafting["<b>plan.staging.drafting</b><br/>A draft armed after the copy's rule times nothing for the copy"]
+    plan_staging_drafting["<b>plan.staging.drafting</b><br/>A draft armed after the copy's rule times nothing for the copy or width"]
     plan_resident["<b>plan.resident</b><br/>The model is held resident: no streaming"]
     plan_shared["<b>plan.shared</b><br/>A shared-memory device computes the whole resident model"]
     plan_shared_named["<b>plan.shared.named</b><br/>A device named to write the answer is not weighed"]
@@ -1681,13 +1681,13 @@ flowchart TD
 - Nothing timed → the copy (`expert_host_buffer = <device>`), unless the mapping uploaded 10% faster;
   the load times its side, unless another side is being timed or it drafts.
 
-#### `plan.staging.drafting` — A draft armed after the copy's rule times nothing for the copy
+#### `plan.staging.drafting` — A draft armed after the copy's rule times nothing for the copy or width
 - parent: `plan.staging`
 - code: `core/src/plan/planner.cpp` · `plan_run`
-- condition: `if (p.config.spec.enabled()) p.config.trial.staging_side = -1;`
-- The draft is decided last (`plan.spec`), after the copy's rule armed its trial. A load that drafts
-  keeps no rate for the copy's side (`record_side_rate`) → the copy's trial is dropped, and the load
-  serves the side the copy's rule chose. Left armed, the trial came back on every load and never
+- condition: `if (p.config.spec.enabled()) {`
+- The draft is decided last (`plan.spec`), after the copy's and width's rules armed their trials. A load that drafts
+  keeps no rate for those sides (`record_side_rate`) → both trials are dropped, and the load
+  serves the sides those rules chose. Left armed, the trial came back on every load and never
   closed.
 
 #### `plan.resident` — The model is held resident: no streaming
@@ -1972,7 +1972,10 @@ flowchart TD
 - Asked by `plan_run` on the plan as it will serve. The model has a draft
   (`draft_options`: its own MTP head, inside the file or a paired file, `ModelProfile::mtp_head_file`,
   and a draft model the front-end paired with it, `ModelProfile::drafter`), the front-end keeps
-  records, `spec` and `trial-spec` are not pinned, no draft is armed, and this load times no other side and checks no device's answers.
+  records, `spec` and `trial-spec` are not pinned, no draft is armed, and this load times no other side
+  (the copy's and width's trials yield to it, and on a device expert cache `device_tier == 1` also yields;
+  on an unconfirmed `answer_device` check, only an inline MTP head arms on Load 1 while external head/drafter
+  files wait for Load 2).
   Otherwise → nothing.
 - Each draft is armed as it would run, at each width it may run at (a typed `--draft`; the width its
   load was measured at; else `draft_tokens` 3 and `draft_tokens_wide` 5): a draft model names the
@@ -3333,8 +3336,9 @@ flowchart TD
 - condition: `if (trials.draft_off_ratio > 0.0) {`
 - Recorded where the drafting side's rate is (`record_side_rate`): `no_spec_tps` = that rate times the
   windows' ratio, so both are a whole load's rate alike; `no_spec_prompt_tps` from the prompts less the
-  draft's walk. The plan after weighs the sides with no load of its own without a draft
-  (`plan.spec.sides`).
+  draft's walk. On a device expert cache, `device_cache_tps`, `device_cache_draft_tps`, and the
+  undrafted cache prompt rate are also recorded from the same load. The plan after weighs the sides
+  with no load of its own without a draft (`plan.spec.sides`).
 
 #### `req.trial.window` — A trial window closes: settle, cut, decide
 - parent: `req.trial`
