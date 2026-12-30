@@ -1036,6 +1036,14 @@ int main() {
              "PUT");
     }
 
+    // The composer can show the actual switch without interpreting model parameters itself.
+    for (bool on : {true, false}) {
+        const json values = {{"think", !on}, {"reasoning-effort", on ? "high" : "none"}};
+        check(post(cli, "/api/config", {{"values", values}}, "PUT") == 200 &&
+                  get_json(cli, "/api/config").value("agent_think", !on) == on,
+              "the built-in agent's default thinking switch accounts for effort");
+    }
+
     const bool listening = stop_future.wait_for(k_ceiling) == std::future_status::ready;
     check(listening, "the server is listening");
     if (!listening) {

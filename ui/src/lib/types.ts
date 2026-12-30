@@ -112,7 +112,8 @@ export interface Info {
   version: string;
   overlap_available: boolean;
   planner_available: boolean;
-  host: { ram_total_mib: number; ram_available_mib: number; cpu_threads: number; backend_warnings?: string[] };
+  /** `name`: the computer's own, "" when it has none to tell (absent from an older server). */
+  host: { name?: string; ram_total_mib: number; ram_available_mib: number; cpu_threads: number; backend_warnings?: string[] };
   state: ServerState;
   error: string;
   model: ModelInfo | null;
@@ -333,6 +334,8 @@ export interface PlanProgress {
 }
 
 export interface Config {
+  /** Resolved Thinking switch for the built-in agent. Absent on servers without the budget fallback. */
+  agent_think?: boolean;
   values: Record<string, ParamValue>;
   user_keys: string[];
   /** The keys the server was launched with (also in `user_keys`); absent from an older server. */

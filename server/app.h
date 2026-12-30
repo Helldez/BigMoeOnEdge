@@ -24,6 +24,7 @@
 #include "server.h"
 #include "server_options.h"
 #include "settings_store.h"
+#include "storage_memo.h"
 #include "update_service.h"
 
 #include "bmoe/model_records.h"
@@ -54,6 +55,8 @@ struct App {
     // gigabytes of uncached reads - so two at once measure each other, and nothing below them was
     // written to be entered twice.
     std::mutex measure_m;
+    // What the storage probe measured on each model file. Under measure_m.
+    StorageMemo storage_memo;
     // One load at a time, from "unload the old model" to "the loader has the new one": a second
     // request waits its turn instead of planning for a machine the first is still changing.
     std::mutex load_m;
@@ -192,7 +195,9 @@ struct App {
 
     // A measurement, with each stage announced as it starts (`plan_progress` events) and its end, so
     // a UI says which probe is running rather than waiting blind. The caller holds measure_m.
-    PlanOutcome measure_plan(const EngineHost::LoadJob & job);
+    // `measure_storage`: read the drive even where this server has measured it on this model's file. A
+    // plan a person asks for does; an auto load does not, since on a phone it is most of the wait.
+    PlanOutcome measure_plan(const EngineHost::LoadJob & job, bool measure_storage);
 
     // A client on the network names a model in a folder this server lists models from (the models
     // folder, the --scan-dir ones) and nowhere else: it may not have the server open any file its
