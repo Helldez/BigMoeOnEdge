@@ -258,11 +258,9 @@ private fun EngineLogCard() {
     }
     val files = remember { EngineLog.files(context) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(Words.t("log.title"), fontSize = 15.sp)
-                Text(Words.t("log.help"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        Text(Words.t("log.title"), fontSize = 15.sp)
+        Text(Words.t("log.help"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Actions {
             TextButton(shape = Corner, onClick = { open = !open }) { Text(if (open) Words.t("action.hideDetails") else Words.t("action.showDetails")) }
             if (files.isNotEmpty()) TextButton(shape = Corner, onClick = { EngineLog.share(context) }) { Text(Words.t("metrics.records.share")) }
         }

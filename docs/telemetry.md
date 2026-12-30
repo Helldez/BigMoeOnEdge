@@ -399,7 +399,7 @@ The trailing block is the memory picture, added so a run can be diagnosed from i
 | `rss_mib` | total resident memory (`VmRSS` on Linux/Android, task `resident_size` on Apple). |
 | `mem_available_mib` / `mem_free_mib` / `swap_free_mib` | the system's availability, free-memory and swap estimates, not the app's remaining allowance. Linux/Android `MemAvailable` counts this process's own mmap'd weights as reclaimable, so it can overstate headroom for keeping those weights resident. |
 | `loop_overhead_ms` | wall time between the **previous** token's decode and this one's: sampling, detokenization, rendering the answer for a UI, and the sink writes. On the first token, the gap from the end of prefill to the first decode. |
-| `mtp_batch` | how many tokens the decode that produced this row confirmed. `1` without speculation. A verify decode confirms a whole group and its **entire** cost — `wall_ms`, `io_ms`, `majflt`, `cpu_ms`, `read_bytes`, `loop_overhead_ms` — is charged to the group's FIRST row; the rest carry zeros. Without this column those zeros read as free tokens. Per-token cost of a group is the first row's `wall_ms / mtp_batch`. |
+| `mtp_batch` | how many tokens the decode that produced this row confirmed. `1` without speculation. A verify decode confirms a whole group and its **entire** cost — `wall_ms`, `io_ms`, `majflt`, `cpu_ms`, `read_bytes`, `loop_overhead_ms` — is charged to the group's FIRST row; the rest carry zeros. Without this column those zeros read as free tokens. Per-token cost of a group is the first row's `wall_ms / mtp_batch`. Live rate consumers compute `(1000 * mtp_batch) / wall_ms` on timed rows (`wall_ms > 0`, treating missing/`0` as `1`) and skip carry-along rows (`wall_ms == 0`) for rate/bandwidth EMAs and sparklines. |
 | `mtp_draft_ms` | time this group spent drafting and catching the draft context up — everything speculation adds **outside** the decode. A slice of `loop_overhead_ms`, not an addition to it. `0` without speculation, and near-zero under `--ngram`, whose drafting is a scan of the token history rather than a decode. This is the column that makes the price of speculation measurable instead of inferable: `wall_ms` never contained it, and neither does `tok/s`. |
 | `drain_ms` | overlap only: eval-thread wall waiting for the **previous** layer's read batch to finish before its job slots are reused, at the top of each async load. Part of `compute_ms` — named so a fat compute residual can be attributed instead of theorised about. `0` when it costs nothing. |
 | `adopt_ms` | route-ahead only: the load waiting for its own committed speculative reads to complete before staging (adoption). Part of `mgmt_ms`. |
@@ -809,7 +809,7 @@ model's own chat template, not from a list of model names:
 |---|---|---|
 | `template` | passing the flag is all there is to do: either the template reads it (Qwen3, Gemma 4), or the model does not reason and there is nothing to suppress | offer the toggle |
 | `prefill` | the template ignores it, but reasoning is a structural section the turn can start past (harmony/gpt-oss) | offer the toggle |
-| `none` | the model reasons on every turn and cannot be asked not to (LFM2.5) | show the control disabled, and say why |
+| `none` | neither the flag nor a prefill can switch reasoning off | explain that Off uses the span budget (default 0) and requires usable reasoning tags |
 
 Which one a model gets is decided from data the model supplies, never from its name.
 

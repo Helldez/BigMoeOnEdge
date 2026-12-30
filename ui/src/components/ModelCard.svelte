@@ -98,8 +98,7 @@
     const live = !!info.generating && server.metrics.last !== null;
     const m = server.metrics;
     const read = live && m.readMibS !== null ? m.readMibS : 0;
-    const last = m.last;
-    const busy = live && last && last.wall_ms > 0 ? last.compute_ms / last.wall_ms : 0;
+    const busy = live && m.computeBusy !== null ? m.computeBusy : 0;
     const held = heldBytes(p);
     const idle = t('meter.idle');
     return [

@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import io.bigmoeonedge.app.data.Tone
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -139,8 +140,47 @@ fun EngineDown(engine: io.bigmoeonedge.app.engine.EngineUi) {
         Text("Starting the engine…", color = tokens.muted, fontSize = 13.sp)
         return
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(why, color = tokens.err, fontSize = 13.sp, modifier = Modifier.weight(1f))
+    TextWithAction(text = { Text(why, color = tokens.err, fontSize = 13.sp) }) {
         OutlinedButton(shape = Corner, onClick = { io.bigmoeonedge.app.engine.Engine.start(context) }) { Text("Start engine") }
+    }
+}
+
+/**
+ * What can be done about the thing above: its buttons, on lines of their own. Beside a text, buttons
+ * take their width first and leave it the rest, which on a narrow screen or with large type is
+ * nothing; here the text keeps the whole width, and buttons that do not fit side by side wrap.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun Actions(modifier: Modifier = Modifier, align: Alignment.Horizontal = Alignment.Start, content: @Composable () -> Unit) {
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, align),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) { content() }
+}
+
+/**
+ * A text with its one button: side by side where the text fits beside it or keeps at least half the
+ * width, the button on the line below where it would not. Asked of what was measured, so it holds for
+ * any screen, type size and wording.
+ */
+@Composable
+internal fun TextWithAction(modifier: Modifier = Modifier, text: @Composable () -> Unit, action: @Composable () -> Unit) {
+    Layout(contents = listOf(text, action), modifier = modifier.fillMaxWidth()) { (texts, actions), constraints ->
+        val width = constraints.maxWidth
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val buttons = actions.map { it.measure(loose) }
+        val rest = width - (buttons.maxOfOrNull { it.width } ?: 0) - 8.dp.roundToPx()
+        val beside = rest >= width / 2 || (rest > 0 && texts.all { it.maxIntrinsicWidth(constraints.maxHeight) <= rest })
+        val lines = texts.map { it.measure(loose.copy(maxWidth = if (beside) rest else width)) }
+        val textHeight = lines.sumOf { it.height }
+        val buttonHeight = buttons.maxOfOrNull { it.height } ?: 0
+        val height = if (beside) maxOf(textHeight, buttonHeight) else textHeight + buttonHeight
+        layout(width, height) {
+            var y = if (beside) (height - textHeight) / 2 else 0
+            lines.forEach { it.placeRelative(0, y); y += it.height }
+            buttons.forEach { it.placeRelative(width - it.width, if (beside) (height - it.height) / 2 else textHeight) }
+        }
     }
 }

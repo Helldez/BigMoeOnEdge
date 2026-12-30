@@ -155,11 +155,12 @@ private fun AssistantMessage(item: ChatItem, answerAgain: Boolean, enabled: Bool
 /** While an answer is written: its writing speed, live, where the finished answer's line will land. */
 @Composable
 private fun LiveRate() {
-    // Smoothed over the tokens so far, as the web UI's: one token's rate alone jumps about.
+    // Smoothed over the passes so far, as the web UI's: one pass's rate alone jumps about.
     val live by remember {
         Engine.state.map { it.live }.filter { it.avgTokensPerSecond < 0 && it.wallMs > 0 }
-            .map { it.step to it.tokensPerSecond }.distinctUntilChanged()
-            .runningFold(0.0) { prev, (_, tps) -> TurnFigures.ema(prev.takeIf { it > 0 }, tps) }
+            .map { Triple(it.passStep, it.mtpBatch, it.wallMs) }.distinctUntilChanged()
+            .runningFold(TurnFigures.LiveSpeed()) { s, (step, batch, ms) -> s.next(step, batch, ms) }
+            .map { it.tokS }
     }.collectAsStateWithLifecycle(0.0)
     if (live <= 0) return
     Text(

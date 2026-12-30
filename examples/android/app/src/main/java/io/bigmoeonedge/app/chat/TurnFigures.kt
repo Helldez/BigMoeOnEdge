@@ -44,9 +44,19 @@ object TurnFigures {
     }
 
     /**
-     * The live writing speed smoothed over the tokens so far (exponential, [alpha] 0.2 as the web
-     * UI's): [prev] null starts from the sample.
+     * The live writing speed so far: smoothed tokens over smoothed time, as the web UI's, so passes that
+     * confirm different numbers of tokens weigh by the time they took. [step] is the pass's first token.
      */
+    data class LiveSpeed(val step: Int = 0, val tokens: Double = 0.0, val wallMs: Double = 0.0) {
+        val tokS: Double get() = if (wallMs > 0) 1000 * tokens / wallMs else 0.0
+
+        /** One timed pass more; a pass begun again at an earlier token is a new answer. */
+        fun next(step: Int, batch: Int, passMs: Double): LiveSpeed =
+            if (wallMs <= 0 || step < this.step) LiveSpeed(step, batch.toDouble(), passMs)
+            else LiveSpeed(step, ema(tokens, batch.toDouble()), ema(wallMs, passMs))
+    }
+
+    /** Exponential smoothing, [alpha] 0.2 as the web UI's: [prev] null starts from the sample. */
     fun ema(prev: Double?, sample: Double, alpha: Double = 0.2): Double =
         if (prev == null || !prev.isFinite()) sample else prev + alpha * (sample - prev)
 

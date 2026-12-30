@@ -94,6 +94,7 @@ public:
     struct ModelFacts {
         std::string arch;
         bool streamable = false;
+        bool own_head = false; // carries a trained prediction head, so MTP needs no file beside it
         std::string role;
         std::string name; // `general.name`, the base model (model_files.h: companion_fits)
     };
@@ -103,6 +104,8 @@ public:
     // from the headers of the two files and of the model's folder (model_files.h: companion_used); ""
     // when none is. `named` as it is where the model's own header cannot be read.
     std::string companion_used(CompanionKind kind, const std::string & path, const std::string & named = "");
+    // Whether the draft file `file` is another model's than the one at `path` (model_files.h: draft_of_another).
+    bool draft_of_another(const std::string & path, const std::string & file);
     // Every file that fits the model at `path` (model_files.h: companion_fits): its folder's first, then
     // those of the folders models are listed from. What a form offers.
     std::vector<ParamFile> companions_of(const std::string & path);
