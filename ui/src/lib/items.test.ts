@@ -54,6 +54,12 @@ describe('the item reducer', () => {
     expect(runSummary(items)).toMatchObject({ pending: 0, created: 1 });
   });
 
+  it('counts the question whether to keep going as a wait, never as something done (#947)', () => {
+    const items: Item[] = [tool('k1', 'keep_going', { state: 'waiting', title: 'Keep going?' })];
+    expect(runSummary(items)).toMatchObject({ pending: 1, other: 0 });
+    expect(runSummary([tool('k1', 'keep_going', { state: 'done', title: 'Keep going?' })])).toMatchObject({ pending: 0, other: 0 });
+  });
+
   it("grows a card's arguments from its deltas, through the item that refreshes it, until it runs", () => {
     let items: Item[] = [tool('t1', 'write_file', { state: 'composing', title: 'write_file', bytes: 0 })];
     items = applyDelta(items, { conversation: 'c', item: 't1', arguments: '{"path":"p.html","content":"<p' });

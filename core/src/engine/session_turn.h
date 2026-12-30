@@ -270,7 +270,8 @@ struct Session::Impl::Turn {
         history_replaced = history_pushed = false;
     }
 
-    bool render_prompt();
+    static bool prepare(std::optional<Turn> & out, Impl & im, const GenerateRequest & req, RunResult & result);
+    bool render_prompt(size_t first_kept);
     bool tokenize_prompt();
 
     // The text to surface: with chat on, parse the raw output so a reasoning model's internal

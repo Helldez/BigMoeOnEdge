@@ -522,20 +522,24 @@ bool Session::Impl::Turn::decode(const std::function<void(const TokenMetrics &)>
     if (!begin_decode()) return false;
     // A knob trial in progress takes up where the last turn left it.
     trial_guarded([&] { im.resume_trial(); });
+    bool after_prompt = true; // the first graph since the prompt's: where a loss under its last pass shows
     while (n_gen < n_predict) {
         // dt:req.decode.eog
         if (llama_vocab_is_eog(im.vocab, tok)) break;
         Step s;
         if (!draft(s)) return false;
         // dt:req.decode.fail
-        if (verify_decode(s) != 0) {
+        const int rc = verify_decode(s);
+        if (rc != 0) {
             if (im.cancelled()) {
                 res.cancelled = true;
                 break;
             }
             if (im.source.fatal()) return fail(RunError::Failed, "expert stream I/O failed during decode");
+            if (after_prompt) im.keep_failed_width_if_lost(rc);
             return fail(RunError::Failed, "decode failed during generation");
         }
+        after_prompt = false;
         trace_flush(); // outside the s0..s1 bracket: the trace's own writes must not bill wall_ms
         ++im.mtp_decodes;
         if (!accept(s)) return false;

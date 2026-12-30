@@ -215,6 +215,12 @@ if(TARGET bmoe_server)
     add_executable(bmoe_server_app_test server_app_test.cpp)
     target_link_libraries(bmoe_server_app_test PRIVATE bmoe_server cpp-httplib)
     add_test(NAME server_app COMMAND bmoe_server_app_test)
+
+    # A server whose compute backend lost its device: it answers the turn, then ends to be started again
+    # (k_exit_backend_lost), or stays where it runs inside an app. The engine scripted.
+    add_executable(bmoe_backend_lost_server_test backend_lost_server_test.cpp)
+    target_link_libraries(bmoe_backend_lost_server_test PRIVATE bmoe_server cpp-httplib)
+    add_test(NAME backend_lost_server COMMAND bmoe_backend_lost_server_test)
 endif()
 
 # release_file_mappings: on Windows it must find and drop this process's own view + section of a
@@ -250,6 +256,8 @@ add_test(NAME llama_log COMMAND bmoe_llama_log_test)
 # of the profile by its device type, every other device is kept. No model needed.
 add_executable(bmoe_device_probe_test device_probe_test.cpp)
 target_link_libraries(bmoe_device_probe_test PRIVATE bmoe_core)
+# ggml's backend interfaces, for a device that fails its graphs: the test's own, never the engine's.
+target_include_directories(bmoe_device_probe_test PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/src)
 add_test(NAME device_probe COMMAND bmoe_device_probe_test)
 
 # probe_bandwidth on the expert formats ggml cannot encode without importance weights (#321): the
@@ -410,6 +418,14 @@ if(PYTHON3)
     set_tests_properties(moe_gates_inkling2_loop_nvfp4 PROPERTIES
                          FIXTURES_REQUIRED TINY_MOE_MODEL_inkling2_loop_nvfp4)
 
+    add_executable(bmoe_chat_window_test chat_window_test.cpp)
+    target_link_libraries(bmoe_chat_window_test PRIVATE bmoe_core)
+    foreach(spec "qwen3moe" "nemotron_h_moe")
+        add_test(NAME chat_window_${spec} COMMAND bmoe_chat_window_test
+                 "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-${spec}.gguf")
+        set_tests_properties(chat_window_${spec} PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_${spec})
+    endforeach()
+
     add_test(NAME output_constraint_session COMMAND bmoe_output_constraint_session_test
              "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-qwen3moe.gguf")
     set_tests_properties(output_constraint_session PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_qwen3moe)
@@ -514,6 +530,12 @@ add_test(NAME cache_brake COMMAND bmoe_cache_brake_test)
 add_executable(bmoe_context_fallback_test context_fallback_test.cpp)
 target_link_libraries(bmoe_context_fallback_test PRIVATE bmoe_core)
 add_test(NAME context_fallback COMMAND bmoe_context_fallback_test)
+
+# Which contexts a session closes, and which it leaves because their backend can no longer be waited for
+# (core/src/engine/context_close.h). No model.
+add_executable(bmoe_context_close_test context_close_test.cpp)
+target_link_libraries(bmoe_context_close_test PRIVATE bmoe_core)
+add_test(NAME context_close COMMAND bmoe_context_close_test)
 
 # Every native placement borrows the same open's cancellation flag; no model or backend needed.
 add_executable(bmoe_opening_stop_test opening_stop_test.cpp)

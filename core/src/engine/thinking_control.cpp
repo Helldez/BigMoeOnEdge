@@ -168,6 +168,34 @@ std::string effort_refusal(const std::string & effort, const EffortLevels & caps
     return effort_message(effort, caps);
 }
 
+namespace {
+
+// The level of a turn nobody gave one: the template's own default, or, for a turn that must stop a model
+// from reasoning with no switch to do it, the level that asks for the least.
+std::string unasked_effort(bool fallback, const EffortLevels & caps) {
+    if (!fallback || caps.levels.empty()) return {};
+    const auto it = std::find_if(caps.levels.begin(), caps.levels.end(), reasoning_effort_off);
+    return it == caps.levels.end() ? caps.levels.front() : *it;
+}
+
+} // namespace
+
+common_chat_params render_with_effort(TurnThinking & thinking,
+                                      bool from_settings,
+                                      const EffortLevels & caps,
+                                      const std::function<common_chat_params(const std::string & effort)> & render) {
+    try {
+        return render(thinking.effort);
+    } catch (const std::exception &) {
+        const std::string raised = from_settings ? effort_raised(thinking.effort, caps) : std::string();
+        // dt:req.render.effort.saved
+        if (raised.empty()) throw;
+        log_printf(LogLevel::Warn, "%s; it is a setting, so it is left out", raised.c_str());
+    }
+    thinking.effort = unasked_effort(thinking.fallback, caps);
+    return render(thinking.effort);
+}
+
 std::string effort_raised(const std::string & effort, const EffortLevels & caps) {
     // The analyzer tries a fixed set of levels, so a name outside it is passed untried; when the
     // template then raises and the level is not one it renders, the level is what it refused.
@@ -188,12 +216,19 @@ TurnThinking resolve_thinking(const GenerateRequest & req, ThinkControl ctl, con
         // off word, though, is intent, not a value to send to a template that may reject it.
         if (!effort.empty() && (!off || listed(caps.levels, effort))) {
             out.effort = effort;
-        } else if (!caps.levels.empty()) {
-            const auto it = std::find_if(caps.levels.begin(), caps.levels.end(), reasoning_effort_off);
-            out.effort = it == caps.levels.end() ? caps.levels.front() : *it;
+        } else {
+            out.effort = unasked_effort(out.fallback, caps);
         }
     } else if (off ? (!out.think && listed(caps.levels, effort)) : out.think) {
         out.effort = effort;
+    }
+    // dt:req.render.effort.setting
+    if (req.effort_from_settings) {
+        const std::string refused = effort_refusal(out.effort, caps);
+        if (!refused.empty()) {
+            log_printf(LogLevel::Warn, "%s; it is a setting, so it is left out", refused.c_str());
+            out.effort = unasked_effort(out.fallback, caps);
+        }
     }
     return out;
 }

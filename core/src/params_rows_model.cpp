@@ -137,6 +137,21 @@ void generation_rows(std::vector<ParamDesc> & t) {
         t.push_back(d);
     }
     {
+        ParamDesc d = row("agent-rounds", "Agent rounds before asking", G::Generation, L::Advanced,
+                          "Rounds of tool calls the agent makes on one message before it asks whether to go on. 0 "
+                          "never asks.");
+        d.value_hint = "N";
+        d.scope = ParamScope::Request;
+        bounds(d, RunConfig::agent_rounds_never_ask, RunConfig::agent_rounds_max, "rounds");
+        special(d, "0", "never asks");
+        bind_int(d, [](RunConfig & c) -> int & { return c.agent_rounds; });
+        d.details = "Going on keeps everything the agent has read so far, so nothing is read again. A scheduled task "
+                    "has nobody to ask and stops at this count.";
+        guide(d, "Long tasks run further on their own.", "You are asked sooner, so a stuck agent wastes less time.",
+              {"0", "10", "30", "60", "100", "200"});
+        t.push_back(d);
+    }
+    {
         ParamDesc d = row("ctx-size", "Context", G::Generation, L::Basic,
                           "How many tokens of the conversation the model keeps in view. A larger context takes RAM "
                           "from the expert cache.");

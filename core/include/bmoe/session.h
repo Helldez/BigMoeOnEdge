@@ -211,9 +211,16 @@ struct GenerateRequest {
     // off, keep an explicit level or prefer a supported off value, then the lowest listed level.
     // Otherwise pass levels only when thinking, and supported off values only when not thinking.
     std::string reasoning_effort{};
+    // The level above is the person's setting (RunConfig::reasoning_effort), not this request's word. The
+    // setting outlives the model it was chosen for, so one this model's template is known to raise on is
+    // left out, with a line in the log, where the same level asked by the request is refused.
+    bool effort_from_settings = false;
     // Most tokens the reasoning span may take before the engine closes it with the template's own
     // close (RunConfig::reasoning_budget). -1: unlimited except for the thinking-off fallback (0).
     int reasoning_budget = RunConfig::reasoning_budget_unlimited;
+    // An explicit message list owned by a human-chat client may drop whole old turns on overflow.
+    // Off for protocols whose clients handle ContextFull themselves. The system and last turn stay.
+    bool trim_chat_history = false;
 };
 
 // Teacher-forced quality measurement. The text is fixed, so every cell scores the SAME token
@@ -381,5 +388,11 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// Whether a session of this process closed without freeing what it had opened, because a compute backend
+// that lost its device could no longer be waited for (engine/context_close.h). The device and that memory
+// come back only with a new process, so a front-end that is one of its own ends, once it has answered, and
+// is started again; one inside an app tells the person. Never false again once true. Thread-safe.
+bool backend_lost();
 
 } // namespace bmoe

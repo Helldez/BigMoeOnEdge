@@ -693,7 +693,8 @@ The order is the order of what a byte is worth. The fixed rows come off the top 
 chooses them. The dense set is next because it is read whole on every token, and it is pinned
 **whole or not at all**: a set pinned part way is reclaimed from the part that was refused, on
 every token. Where it does not fit the lockable total it is held as ordinary memory and the plan
-says how far short it fell. The cache takes the rest, and where it can be locked in place it is
+says how far short it fell. A platform that publishes no total can still refuse during the load; the
+engine then gives back what it had pinned and copies the set whole. The cache takes the rest, and where it can be locked in place it is
 sized to what can be locked rather than to what can be held — a byte past that is one the machine
 is free to take back.
 
@@ -1155,6 +1156,10 @@ asks the caller nothing. It costs about a second of a load already measured in s
 on the desktop it was validated on - against a lane count worth 12% of every token afterwards.
 `--no-probe-io` opts out for a caller that must not touch the drive at all.
 
+On a phone with slow storage it costs far more, so the server keeps what it measured on a model file
+while it runs, and an auto load of that file plans from it (`AutoPlanOptions::known_storage`). A plan
+a person asks for always measures.
+
 It reads the file the experts are in (`ModelProfile::expert_file`), which on a model split into
 shards is not the file the caller names: the first shard can be metadata alone. Read there, an 85
 GB model in three files answered 101906 MiB/s from a 5 MB file the drive had in its own cache, and
@@ -1516,8 +1521,16 @@ the stream stays and the plan says why.
 
 Measured on a 16 GB unified-memory laptop with Qwen3.8-Flash-Next Q2_0 (62 GB file, 32 GB of
 experts): the stream decoded at 3.6-6.3 tok/s and the device from a 5 GB cache at 13.6-13.9, the text
-identical; priced at 15.1. On a 12 GB phone the rule does not apply: its GPUs either do not
-reproduce the cores' result or do not run the model's expert matmul.
+identical; priced at 15.1.
+
+A request is its prompt too. Where loads timed a prompt on both sides, a request's whole time decides.
+Before that the decode decides, less what the device's prompt lags by: the probe applies a real layer of
+the model as wide as a prompt on every processor, and a device slower there than what computes the
+stream's prompts (the prefill device, else the cores) costs a request the difference, for the prompt
+tokens this machine's requests bring (`add_prompt_lag`). That price is of the compute alone, the least a
+prompt can take, so it only rules a device out. On a 12 GB phone one GPU was priced at 15.8 tok/s against
+10.4 on the cores and probed at 0.04x of them on a prompt. Weighed on the decode, it was served: a
+48-token prompt took 40 s, and a 733-token one lost the device.
 
 A prompt wider than the cache serves (32 tokens) reads most of a layer's experts each pass; the ones
 the cache does not hold are filled into the graph's copy on the same lanes, from the file, instead of
@@ -1770,8 +1783,21 @@ first context (the device answer check's) left ~300 MiB missing, and a cache siz
 memory then left a draft's 17 MiB of KV short. The session reads the device's free memory before its
 first context and again once that context is freed, and keeps the difference
 (`MeasuredKnobs::device_pool_residue_mb`, the most any load found). The plan leaves that much free beside
-the cache (`device-cache-headroom-mb`). On the load that measures it first, the cache it opens leaves the
-part of it the plan did not. The compute
+the cache (`device-cache-headroom-mb`), and on top of it what a pass takes while it is computed.
+On the load that measures it first, the cache it opens leaves the part of it the plan did not.
+
+**What a pass takes while it is computed.** A backend allocates memory of its own in the middle of a
+graph: the input converted to the weights' format, the rows sorted by expert. It grows to the widest
+pass run, no context accounts for it, and llama.cpp has no failure to return there, so a device without
+the room ends the process. How much is a property of the backend, the model's shapes and formats and the
+width, so it is measured: the device probe multiplies the matrices of one of the model's own layers at the
+widest pass a plan gives a device and at half of it, and reads the device's free memory each time with its
+own buffers freed (`ComputeDevice::pass_work_bytes`, `pass_work_half_bytes`). The plan takes it at the
+graph's width, for each card that holds layers. Only a device with memory of its own is charged; elsewhere
+the host's ledger holds it. On a rented 12 GB card with a 35B-A3B model at Q4 the probe read 190 MiB at
+8192 tokens and 118 at 4096. A cache that left only the 60 MiB kept after a context, with the model's MTP
+head beside it, ended the process on the first 11.8k-token prompt.
+The compute
   is the slope times the width, without the target's intercept: that intercept belongs to the target's
   graph of every layer. On that card the target reserved 3035 MiB at 8192 positions and its DFlash
   drafter 32 MiB at 32.
@@ -1832,13 +1858,15 @@ measured choice only, made once a load has timed it there.
   host, lowest first, never a layer's dense part, which the target reads its hidden states through. The
   price: a verify then reads that share of its experts at the host's rate, and from flash where the host
   would hold more than it may. Without a record, a verify's reads are bounded by its positions' tokens.
-  The charge is the draft's weights and its blocks' KV where the fitter measured the draft beside the
-  model, and all of it from the file and its header (`draft_device_bytes`: weights, KV, compute at its
-  width, the layer input) where the fitter never saw it or could not measure it. The fitter does not
+  The charge is the draft's weights, its blocks' KV and the target's rows it reads (`target_rows_bytes`:
+  the target allocates them after both contexts, so no measurement holds them) where the fitter measured
+  the draft beside the model, and all of it from the file and its header (`draft_device_bytes`: those and
+  the compute at its width) where the fitter never saw it or could not measure it. The fitter does not
   say when it could not: it catches its own failure to measure the extra model and fits the main one
-  alone. A DFlash drafter is one such file, since its context needs the target's. On a 32 GB card it
-  gave 28.9 GB to the model's layers, and the drafter then ran out of memory on the card. So the
-  placement probe measures a draft file first, the way the fitter would, and a measurement that fails
+  alone. On a 32 GB card it gave 28.9 GB to the model's layers, and a DFlash drafter, whose context needs
+  the target's and could not be measured then, ran out of memory on the card. So the
+  placement probe measures a draft file first, the way the fitter does since the 0.60 base (no_alloc,
+  beside the target's context), and a measurement that fails
   leaves the draft out of the fit (`Placement::fitted_with_draft` false, said in the placement's
   outcome).
 - **Several devices.** The one with the cheapest pass and room is taken, and `draft-device` names it.

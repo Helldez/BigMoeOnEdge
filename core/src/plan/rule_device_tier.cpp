@@ -269,6 +269,25 @@ std::string beside_name(const ModelProfile & m) {
                                     : "the projector and the LoRA adapter";
 }
 
+// What the backend of the cards holding the layers takes for itself in a pass as wide as the graph
+// (ComputeDevice::pass_work_at), in bytes of the whole cache: each card needs its own, and gives it up
+// from its share of the cache. The width is the one the free memory was read beside, held to the widest a
+// device is planned at. 0 where no device measured it.
+uint64_t pass_work_bytes(const Planning & s) {
+    const Placement & pl = s.placement;
+    uint32_t width = pl.compute_width > 0 ? pl.compute_width : (uint32_t) s.p.config.graph_width();
+    if (s.pol.ubatch_max_device > 0) width = std::min(width, std::max(s.pol.ubatch_max_device, s.pol.ubatch_min));
+    uint64_t most = 0;
+    for (const ComputeDevice & d : s.hw.devices) {
+        if (d.is_cpu || d.usable == Tri::No || !d.has_own_memory()) continue;
+        const bool holds =
+            pl.device_split.empty() || std::any_of(pl.device_split.begin(), pl.device_split.end(),
+                                                   [&](const auto & e) { return e.first == d.name && e.second > 0; });
+        if (holds) most = std::max(most, cache_for_one_card(pl, d.name, d.pass_work_at(width)));
+    }
+    return most;
+}
+
 TierBudget device_tier_budget(Planning & s) {
     const Placement & pl = s.placement;
     const ModelProfile & m = s.model;
@@ -291,13 +310,21 @@ TierBudget device_tier_budget(Planning & s) {
         !devices_share_host_memory(s.hw)
             ? std::min(tier.budget - beside, draft_device_bytes(s.p.config, m, pl, s.p.config.spec.draft_max, 0))
             : 0;
-    // What the device kept after a context was freed on an earlier load (its allocation pool), left free
-    // too: a later allocation of the run finds it missing otherwise (MeasuredKnobs::device_pool_residue_mb).
-    const uint64_t residue =
-        !devices_share_host_memory(s.hw) && m.knobs.device_pool_residue_mb > 0.0
-            ? std::min(tier.budget - beside - draft, (uint64_t) (m.knobs.device_pool_residue_mb * units::kMiBf))
-            : 0;
-    if (residue > 0) s.p.config.moe.device_cache_headroom_mb = (int) mib(residue);
+    // What the backend takes for itself, left free too: a later allocation of the run finds it missing
+    // otherwise. Two parts, both paid: what a pass as wide as the graph takes while it is computed (the
+    // probe's, read with the backend open), and what the device kept after a context was freed on an earlier
+    // load (MeasuredKnobs::device_pool_residue_mb), which outlives the first. On a 12 GB card the probe read
+    // 190 MiB and the loads 60, and a run grew by 258; a cache that left only the 60 ended the process on the
+    // first 8192-token pass of a prompt.
+    // The session is told the second alone (device_cache_headroom_mb): it reads that part again on this load
+    // and leaves what the plan did not, which is all of it on a first load.
+    const uint64_t room = devices_share_host_memory(s.hw) ? 0 : tier.budget - beside - draft;
+    const uint64_t kept = std::min(room, (uint64_t) (std::max(0.0, m.knobs.device_pool_residue_mb) * units::kMiBf));
+    const uint64_t work = std::min(room - kept, pass_work_bytes(s));
+    const uint64_t residue = kept + work;
+    const std::string residue_of =
+        work > 0 ? " the backend takes there while it computes" : " the device kept after a context on an earlier load";
+    if (kept > 0) s.p.config.moe.device_cache_headroom_mb = (int) mib(kept);
     const uint64_t budget = tier.budget - beside - draft - residue;
     // What the budget holds beyond the fitter's experts, for the rationale.
     const uint64_t spare = tier.budget > on_devices ? tier.budget - on_devices : 0;
@@ -307,19 +334,14 @@ TierBudget device_tier_budget(Planning & s) {
                   u64s(s.n_moe_layer - s.host_layers) + " of " + u64s(s.n_moe_layer) + " layers' experts, " +
                   (beside > 0 ? "less " + beside_name(m) + "'s " + mib_text(beside) + ", " : "") +
                   (draft > 0 ? "less the draft's " + mib_text(draft) + ", " : "") +
-                  (residue > 0
-                       ? "less the " + mib_text(residue) + " the device kept after a context on an earlier load, "
-                       : "") +
-                  u64s(mib(spare)) + " it left free under one more whole layer)"
+                  (residue > 0 ? "less the " + mib_text(residue) + residue_of + ", " : "") + u64s(mib(spare)) +
+                  " it left free under one more whole layer)"
             : mib_text(budget) + " (what every card can take its share of, by its layers, of the " +
                   u64s(mib(on_devices)) + " the capacity fitter gave " + u64s(s.n_moe_layer - s.host_layers) + " of " +
                   u64s(s.n_moe_layer) + " layers' experts and what it left free" +
                   (beside > 0 ? ", less " + beside_name(m) + "'s " + mib_text(beside) : "") +
                   (draft > 0 ? ", less the draft's " + mib_text(draft) : "") +
-                  (residue > 0
-                       ? ", less the " + mib_text(residue) + " the device kept after a context on an earlier load"
-                       : "") +
-                  ")";
+                  (residue > 0 ? ", less the " + mib_text(residue) + residue_of : "") + ")";
     return {tier, on_devices, beside, draft, budget, held};
 }
 

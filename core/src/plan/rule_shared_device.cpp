@@ -758,13 +758,21 @@ Plan shared_device_cache(Plan p,
     // computed a 1505-token prompt at 255 tok/s against 470. Where both sides served prompts here
     // (MeasuredKnobs::device_cache_prompt_tps), a request's time on each decides, its prompt as this
     // machine's requests bring one (request_mix), where both prompts were measured at lengths alike
-    // (prompt_lengths_alike); otherwise the decode decides.
+    // (prompt_lengths_alike); otherwise the decode decides, less what the device's prompt is known to lag by
+    // from the probe (add_prompt_lag): the device computes every prompt there, the stream's is computed by
+    // the cores or by the prefill device the streaming plan armed.
     const RequestMix mix = request_mix(mk, pol, 0);
     const double on_prompt = mk.device_cache_prompt_tps, off_prompt = mk.no_device_cache_prompt_tps;
-    const RequestCosts rc =
+    const double stream_wide = prompt_rate(hw, p.config);
+    // dt:plan.shared-cache.prompt-lag
+    const RequestCosts rc = add_prompt_lag(
         request_costs(side_rates(stream_at, off_prompt, mk.no_device_cache_prompt_at),
-                      side_rates(cache_at, on_prompt, mk.device_cache_prompt_at), mix.prompt_per_token(), mix.prompt);
-    const std::string weighed = drafted + weighed_words(rc, mix, "streamed", off_prompt, "from the cache", on_prompt);
+                      side_rates(cache_at, on_prompt, mk.device_cache_prompt_at), mix.prompt_per_token(), mix.prompt),
+        prompt_lag_seconds(units::to_gib((double) m.dense_bytes_per_token() + routed), stream_wide,
+                           dev->wide_matmul_gibs),
+        mix.prompt_per_token());
+    const std::string weighed = drafted + weighed_words(rc, mix, "streamed", off_prompt, "from the cache", on_prompt) +
+                                prompt_lag_words(rc, mix, dev->name, dev->wide_matmul_gibs, stream_wide);
     // The stream is the incumbent: the device takes over only past it by the margin, or where the
     // stream failed to open here; a device that failed to open stays out.
     // A device the caller named to write the answer is not weighed, only kept out where its loads failed.

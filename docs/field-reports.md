@@ -16,6 +16,23 @@ The cases are in three groups: [still open](#still-open), [fixed](#fixed), newes
 
 ## Still open
 
+### Android: a large model stops loading right after "pinned dense buffer ... refused" (#949)
+
+- **Seen on** 0.59.0, a 12 GB phone with a Snapdragon 8s Gen 4 on Android 17, a Qwen4-35B-A3B Q4_K_M in two
+  files whose output head is Q8_0 (515 MiB), every setting on automatic. Qwen3.6-35B-A3B Q4_K_M loads there.
+- **How to recognise it.** The engine log ends at `pinned dense buffer 515 MiB refused after 1922 MiB`, with
+  no `dense-weights=pinned — ... MiB in ... buffers` after it, and the next start says the last load did
+  not finish.
+- **Cause.** Known in part. Read in the file's header: the refused weight is `output.weight`, the last one,
+  after every other dense weight was pinned. The engine kept those pinned and put the last one in ordinary
+  memory; with the whole set copied, the reporter's phone loads the model and answers (3.56 tok/s). Still
+  open: which limit the phone refused at (one on a single buffer, one on the total, or memory running out)
+  and what ended the engine. A similar file with the same weight refused on a Mac loads and answers.
+- **Changed in** the next release: after a refusal every pinned buffer is given back and the whole dense set
+  is copied into ordinary memory. The log names the call that refused and its error, the memory available
+  then, and the engine's exit code. Not yet run on the reporter's phone.
+- **Before that release.** Dense weights on "copied into memory" (`--dense-weights anon`).
+
 ### Android: the phone restarts while a large model loads (#927, #830)
 
 - **Seen on** 0.52.0 to 0.57.1, 12 GB and 16 GB phones with Snapdragon 8 Elite and 8s Gen 4, models
@@ -165,6 +182,21 @@ limit case is not addressed yet: the plan's margin is what covers what a backend
 lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
+
+### Connect refuses an agent's YAML settings, or leaves them unreadable (#966)
+
+- **Seen on** 0.59.0, Windows, Oh My Pi. The same code is in 0.54.0 to 0.60.0 and on every system, for the agents
+  whose settings are YAML.
+- **How to recognise it.** Connect says "the settings are not a YAML mapping. It was not changed; set it up by
+  hand", and the settings file has its keys inside `{ }`. In two layouts there is no message: with everything in
+  braces on one line, or with the braces opening on the line below `providers:`, Connect reports success and the
+  agent then fails to read the file, which has a `providers:` or `bmoe:` block after the closing brace.
+- **Cause.** Confirmed in the code. The editor read only YAML's block style. It refused braces it recognised, and
+  took the two layouts above for block entries. The reporter's file was not seen; the message and the settings that
+  worked for them, in braces, are what the first case gives.
+- **Fixed in** the next release: the key is written inside the braces.
+- **Before that release.** Add the provider by hand inside the braces, in the same style. Where Connect left the
+  file unreadable, the copy beside it, `<file>.bmoe-backup-<time>`, is the file as it was.
 
 ### A phone's NPU is never named: the build has no skel for the arch the DSP reports (#767)
 

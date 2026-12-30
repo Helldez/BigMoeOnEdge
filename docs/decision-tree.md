@@ -292,6 +292,7 @@ flowchart TD
     srv_config_unmet_file["<b>srv.config.unmet-file</b><br/>A file named for another model is said to be unused"]
     srv_forget_missing["<b>srv.forget-missing</b><br/>A saved model that is gone is forgotten"]
     srv_autoload["<b>srv.autoload</b><br/>Load at start"]
+    srv_backend_lost["<b>srv.backend-lost</b><br/>A compute backend lost its device: end the server?"]
     srv_config_paths["<b>srv.config.paths</b><br/>Paths that write are launch-only"]
     srv_load_given["<b>srv.load.given</b><br/>A run loaded again opens on its own plan"]
     srv_load_auto["<b>srv.load.auto</b><br/>Plan before loading"]
@@ -301,6 +302,7 @@ flowchart TD
     srv_load_companion["<b>srv.load.companion</b><br/>Which file of the folder is used unasked"]
     srv_load_draft_file["<b>srv.load.draft-file</b><br/>A draft file is used only by the source that reads it"]
     srv_load_draft_file_kept["<b>srv.load.draft-file-kept</b><br/>The file named, else the one beside the model"]
+    srv_load_draft_file_other["<b>srv.load.draft-file-other</b><br/>Another model's draft file: the model runs without it"]
     srv_load_moot_trial["<b>srv.load.moot-trial</b><br/>A measurement the person's settings rule out is given up"]
     srv_load_plan_ok["<b>srv.load.plan-ok</b><br/>The plan replaces the plan layer"]
     srv_load_other_side["<b>srv.load.other-side</b><br/>A plan that names a side gets its other side"]
@@ -314,11 +316,13 @@ flowchart TD
     srv_loader_fallback["<b>srv.loader.fallback</b><br/>The plan's side would not open: open the other side"]
     srv_loader_taken["<b>srv.loader.taken</b><br/>Count the side that would not open"]
     srv_request_model["<b>srv.request.model</b><br/>A request with no model loaded"]
+    srv_chat_window["<b>srv.chat.window</b><br/>A local human conversation may trim its model history"]
+    srv_chat_window_size["<b>srv.chat.window-size</b><br/>Restore history when the serving context grows"]
     srv_chat_error["<b>srv.chat.error</b><br/>A failed turn: keep the session or drop it"]
     srv_request_budget["<b>srv.request.budget</b><br/>A request's answer budget"]
     srv_request_think["<b>srv.request.think</b><br/>A chat request's thinking switch"]
     srv_request_thinking_summary["<b>srv.request.thinking-summary</b><br/>Report the reasoning budget fallback"]
-    srv_request_thinking_notice["<b>srv.request.thinking-notice</b><br/>Explain the fallback once per message"]
+    srv_request_thinking_notice["<b>srv.request.thinking-notice</b><br/>Explain the fallback once per conversation"]
     srv_request_sampling["<b>srv.request.sampling</b><br/>A request's own sampling, when it sends any"]
     srv_stream_closed["<b>srv.stream.closed</b><br/>A streamed turn's connection reads closed: a keep-alive at once"]
     srv_watch_closed["<b>srv.watch.closed</b><br/>A turn without a stream: its connection reads closed, its stop goes up"]
@@ -358,12 +362,14 @@ flowchart TD
     srv_load_projector -->|"none named, or it does not fit"| srv_load_companion
     srv_load_auto -->|"planning, and again as the load opens"| srv_load_draft_file
     srv_load_draft_file -->|"a draft file is used"| srv_load_draft_file_kept
+    srv_load_draft_file_kept -->|"the file named was left out and none found"| srv_load_draft_file_other
     srv_load_auto -->|"the load opens, or the settings are checked"| srv_load_moot_trial
     srv_load_auto -->|"planned"| srv_load_plan_ok
     srv_load_plan_ok -->|"ok"| srv_load_other_side
     srv_load_other_side -->|"names a side"| srv_plan_other_same
     srv_load_with_other -->|"other side"| srv_loader_fallback
     srv_loader_fallback -->|"other side opened"| srv_loader_taken
+    srv_chat_window -->|"the newest trim notice has a saved start"| srv_chat_window_size
     srv_request_think -->|"response"| srv_request_thinking_summary
     srv_request_think -->|"built-in agent"| srv_request_thinking_notice
     srv_plan_admit --> srv_plan_end_current
@@ -389,7 +395,8 @@ flowchart TD
     srv_layers -.-> srv_config_unmet
     srv_config_unmet -.-> srv_forget_missing
     srv_forget_missing -.-> srv_autoload
-    srv_autoload -.-> srv_config_paths
+    srv_autoload -.-> srv_backend_lost
+    srv_backend_lost -.-> srv_config_paths
     srv_config_paths -.-> srv_load_given
     srv_load_given -.-> srv_load_auto
     srv_load_auto -.-> srv_load_streamable
@@ -399,7 +406,8 @@ flowchart TD
     srv_load_fallback -.-> srv_load_prefill_unconfirmed
     srv_load_prefill_unconfirmed -.-> srv_load_with_other
     srv_load_with_other -.-> srv_request_model
-    srv_request_model -.-> srv_chat_error
+    srv_request_model -.-> srv_chat_window
+    srv_chat_window -.-> srv_chat_error
     srv_chat_error -.-> srv_request_budget
     srv_request_budget -.-> srv_request_think
     srv_request_think -.-> srv_request_sampling
@@ -465,8 +473,9 @@ flowchart TD
 - parent: `srv.config.unmet`
 - code: `server/app.cpp` · `App::config_object`
 - condition: `if (!named.empty() && p->get(opened) != named)`
-- The projector and the adapter a load of the current model leaves out (`srv.load.projector`,
-  `srv.load.lora`) are listed beside the settings the plan could not follow.
+- The projector, adapter, and active speculative draft file (`mtp-head` when `spec=mtp`,
+  `drafter-file` when `spec=drafter`) that a load of the current model leaves out (`pair_files`)
+  are listed beside the settings the plan could not follow.
 
 #### `srv.forget-missing` — A saved model that is gone is forgotten
 - parent: —
@@ -481,6 +490,16 @@ flowchart TD
 - condition: `if (o.launch.count(param_key::model) || o.autoload) {`
 - yes → `load_current()` at start. A failure only logs.
 - no → the server waits for `POST /api/session/load`, or for a request (`srv.request.model`).
+
+#### `srv.backend-lost` — A compute backend lost its device: end the server?
+- parent: —
+- code: `server/server_run.cpp` · `serve_until_stopped`
+- condition: `if (own_process && lost()) {`
+- A process of its own → it ends with `k_exit_backend_lost` once the turn is answered (seen on two looks,
+  a second apart). The desktop and Android apps and a service manager start it again, as after a crash,
+  and the device and the memory left on it come back with the new process.
+- Inside an app (`Embedding::listening` set, iOS) → it stays: there is no process to end but the app's. Its
+  state says why no model is loaded.
 
 #### `srv.config.paths` — Paths that write are launch-only
 - parent: —
@@ -562,12 +581,22 @@ flowchart TD
 - parent: `srv.load.draft-file`
 - when: a draft file is used
 - code: `server/app_load.cpp` · `pair_files`
-- condition: `return used.empty() && drafts ? named : used;`
+- condition: `return used.empty() && drafts && !lib.draft_of_another(cfg.model_path, named) ? named : used;`
 - The file the person named is used where it fits the model (`companion_fits`): the same vocabulary
   (token count and hash) and hidden width, target layers within the model's blocks for a draft model,
   the same architecture for a head. Otherwise the one file of the model's folder that fits is
   (`companion_for`); none or several is no choice, and no name decides. A named file that does not fit
-  is kept only where the run was told to draft with it, so the load says what is wrong.
+  is kept only where the run was told to draft with it and the headers do not prove it another model's
+  (`draft_of_another`): a missing file, or one that is no draft, so the load says what is wrong.
+
+#### `srv.load.draft-file-other` — Another model's draft file: the model runs without it
+- parent: `srv.load.draft-file-kept`
+- when: the file named was left out and none found
+- code: `server/app_load.cpp` · `pair_files`
+- condition: `if (named && !s.has_draft_file()) {`
+- What places the file (its device, on the devices or the host) goes with it. The model's own
+  head still drafts under MTP; with no head of its own, or under a draft model, this load drafts with nothing.
+  The settings stay the person's, and say the file is not used (`srv.config.unmet-file`).
 
 #### `srv.load.moot-trial` — A measurement the person's settings rule out is given up
 - parent: `srv.load.auto`
@@ -689,6 +718,21 @@ flowchart TD
 - With `--autoload` → the selected model is loaded now.
 - Otherwise → refused.
 
+#### `srv.chat.window` — A local human conversation may trim its model history
+- parent: —
+- code: `server/agent.cpp` · `local_plain_chat`
+- condition: `return !conversation_reaches(conv) && conv.value("task", json(nullptr)).is_null();`
+- Only the built-in local conversation without a workspace or scheduled task opts in. The public
+  protocol endpoints do not go through this path and continue reporting context errors.
+
+#### `srv.chat.window-size` — Restore history when the serving context grows
+- parent: `srv.chat.window`
+- when: the newest trim notice has a saved start
+- code: `server/agent.cpp` · `conversation_messages`
+- condition: `if (n_ctx <= 0 || size == it->end() || !size->is_number_integer() || *size < n_ctx) break;`
+- The full transcript is tried again if the serving window grew or the notice has no known size.
+  Otherwise keep the saved start. Never fall back past this notice to an older boundary.
+
 #### `srv.chat.error` — A failed turn: keep the session or drop it
 - parent: —
 - code: `server/engine_host.cpp` · `EngineHost::chat`
@@ -727,13 +771,14 @@ flowchart TD
 - condition: `if (const auto & f = s.thinking_fallback) {`
 - Only a fallback turn adds its budget, level and whether the sampler was armed to the summary.
 
-#### `srv.request.thinking-notice` — Explain the fallback once per message
+#### `srv.request.thinking-notice` — Explain the fallback once per conversation
 - parent: `srv.request.think`
 - when: built-in agent
 - code: `server/agent.cpp` · `Agent::run_rounds`
-- condition: `if (const auto & f = r.summary.thinking_fallback; f && !told_thinking && !r.cancelled) {`
-- condition: `if (f->budget_applied)`
-- The first completed fallback round reports the limit and any level. Warn if no limit could be applied.
+- condition: `if (const auto & f = r.summary.thinking_fallback; f && !r.cancelled) {`
+- condition: `if (!has_notice(conv, text))`
+- A completed fallback round says what Thinking off did, unless the conversation already says it in the
+  same words: a new limit is told, a repeated one is not. It warns where the switch had no effect.
 
 #### `srv.request.sampling` — A request's own sampling, when it sends any
 - parent: —
@@ -797,7 +842,7 @@ flowchart TD
 #### `srv.plan.stopped` — Do not render a cancelled probe as an applicable plan
 - parent: `srv.plan.admit`
 - code: `server/planner_adapter.cpp` · `make_plan`
-- condition: `if (stop && stop->load(std::memory_order_relaxed)) {`
+- condition: `if (in.stop && in.stop->load(std::memory_order_relaxed)) {`
 - Return not-ok with an available, cancelled, declined body and "the measurement was stopped".
 
 #### `srv.plan.measure-admitted` — A standalone measurement gets its own job
@@ -992,6 +1037,7 @@ check is its own pin.
 flowchart TD
     plan_facts_settle["<b>plan.facts.settle</b><br/>Read available memory once it has stopped rising"]
     plan_facts_isolated["<b>plan.facts.isolated</b><br/>Devices probed out of process"]
+    plan_facts_isolated_alive["<b>plan.facts.isolated.alive</b><br/>The device still computes after its probe"]
     plan_facts_routing["<b>plan.facts.routing</b><br/>The model's own hit curve, when a routing record fits"]
     plan_facts_knobs["<b>plan.facts.knobs</b><br/>Verdicts measured on this machine, this engine version"]
     plan_facts_drafter["<b>plan.facts.drafter</b><br/>A draft model named without --drafter is a paired one"]
@@ -999,6 +1045,7 @@ flowchart TD
     plan_facts_gate["<b>plan.facts.gate</b><br/>Time the gate GEMV (route-ahead only)"]
     plan_facts_stop["<b>plan.facts.stop</b><br/>A cancelled measurement stops at a stage boundary"]
     plan_facts_storage["<b>plan.facts.storage</b><br/>Measure the storage"]
+    plan_facts_storage_known["<b>plan.facts.storage.known</b><br/>Storage facts the front-end already measured"]
     plan_facts_backend_probe["<b>plan.facts.backend-probe</b><br/>Check a backend module before entering its loader"]
     plan_facts_backend_variant["<b>plan.facts.backend-variant</b><br/>Pick a scored backend variant or the base module"]
     plan_facts_backends["<b>plan.facts.backends</b><br/>Which backend of a card the fitter sees"]
@@ -1014,6 +1061,7 @@ flowchart TD
     plan_held_whole["<b>plan.held-whole</b><br/>Shared memory: hold the whole model on the device, streaming as the fallback"]
     plan_shared_cache["<b>plan.shared-cache</b><br/>Shared memory: a streamed model's experts computed on the device, from a cache filled in place [EXPERIMENTAL]"]
     plan_shared_cache_draft["<b>plan.shared-cache.draft</b><br/>The device side is weighed with the draft it would serve with"]
+    plan_shared_cache_prompt_lag["<b>plan.shared-cache.prompt-lag</b><br/>A device slower on prompts, before any load timed one there"]
     plan_shared_cache_copied["<b>plan.shared-cache.copied</b><br/>No fill lanes: the cache's misses priced as the copy they are"]
     plan_shared_cache_staged["<b>plan.shared-cache.staged</b><br/>A device the host cannot write in place: its misses staged and uploaded"]
     plan_record_unstreamed["<b>plan.record-unstreamed</b><br/>A run that does not stream records its routing where no record exists"]
@@ -1032,7 +1080,7 @@ flowchart TD
     plan_placement["<b>plan.placement</b><br/>Apply the fitter's placement"]
     plan_layers_home["<b>plan.layers-home</b><br/>Price bringing the split layers home to the host"]
     plan_staging["<b>plan.staging</b><br/>Copy the experts into the device's host buffer"]
-    plan_staging_drafting["<b>plan.staging.drafting</b><br/>A draft armed after the copy's rule times nothing for the copy"]
+    plan_staging_drafting["<b>plan.staging.drafting</b><br/>A draft armed after the copy's rule times nothing for the copy or width"]
     plan_resident["<b>plan.resident</b><br/>The model is held resident: no streaming"]
     plan_shared["<b>plan.shared</b><br/>A shared-memory device computes the whole resident model"]
     plan_shared_named["<b>plan.shared.named</b><br/>A device named to write the answer is not weighed"]
@@ -1064,9 +1112,12 @@ flowchart TD
     plan_spec["<b>plan.spec</b><br/>A model drafts where its verify is priced faster than no draft"]
     plan_spec_sides["<b>plan.spec.sides</b><br/>Which draft, or none: lost, untimed, measured"]
     plan_spec_off_windows["<b>plan.spec.off-windows</b><br/>The decode without a draft is timed in a drafting load's windows"]
+    plan_facts_isolated -->|"in the child"| plan_facts_isolated_alive
+    plan_facts_storage --> plan_facts_storage_known
     plan_give_way -->|"cache under one cycle"| plan_give_way_checkpoints
     plan_give_way -->|"still under one cycle"| plan_give_way_ctx
     plan_shared_cache -->|"no draft typed, the cache not sized by hand"| plan_shared_cache_draft
+    plan_shared_cache -->|"no two timed prompts to weigh"| plan_shared_cache_prompt_lag
     plan_shared_cache -->|"the cache side is priced (and wherever a draft's step cost reads a device cache's miss path)"| plan_shared_cache_copied
     plan_shared_cache -->|"the cache side is priced on fill lanes"| plan_shared_cache_staged
     plan_tier -->|"a device qualifies"| plan_tier_rates
@@ -1160,6 +1211,14 @@ flowchart TD
 - yes → each non-host device is probed in a child (`cli.auto.isolated`). A device that crashes it
   is `usable = No`.
 
+#### `plan.facts.isolated.alive` — The device still computes after its probe
+- parent: `plan.facts.isolated`
+- when: in the child
+- code: `core/src/plan/isolated_probe.cpp` · `probe_one_device`
+- condition: `if (!detail::device_computes(ggml_backend_dev_by_name(d.name.c_str()))) return false;`
+- One addition on a backend opened anew. It fails → the child fails, and the device is `usable = No`:
+  a backend can fail each graph of a lost device and leave the process running, with nothing measured.
+
 #### `plan.facts.routing` — The model's own hit curve, when a routing record fits
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
@@ -1213,14 +1272,24 @@ flowchart TD
 #### `plan.facts.storage` — Measure the storage
 - parent: —
 - code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
-- condition: `if (opt.probe_io)`
-- yes → the probe measures, on the expert file:
+- condition: `if (opt.probe_io) {`
+- yes → the probe measures, on the expert file (unless `plan.facts.storage.known`):
   - the read rate per lane and slice;
   - whether direct I/O works;
   - whether the mapping serialises reads;
   - the refault rate.
 - no (`--no-probe-io`) → storage is unprobed, and the rules that need it keep their defaults.
-- The server always probes.
+- The server always probes, or takes what it measured itself.
+
+#### `plan.facts.storage.known` — Storage facts the front-end already measured
+- parent: `plan.facts.storage`
+- code: `core/src/plan/auto_plan.cpp` · `probe_and_plan`
+- condition: `if (opt.known_storage && opt.known_storage(file, known))`
+- yes → those facts are used and the drive is not read.
+- no → the probe measures.
+- The server answers yes on an auto load, for a file it measured while running whose size and
+  modification time have not changed (`server/storage_memo.h`). A plan a person asks for
+  (`GET /api/plan`) always measures, and its result replaces the kept one. `bmoe-cli` always measures.
 
 #### `plan.facts.backend-probe` — Check a backend module before entering its loader
 - parent: —
@@ -1374,7 +1443,8 @@ flowchart TD
   this machine's requests bring with each (`request_mix`) at its prompt rate (`request_costs`,
   `bmoe/serving_side.h`), but only where the two prompt rates were measured on prompts alike in
   length (`prompt_lengths_alike`, `*_prompt_at`, within a doubling) and alike to a request's
-  (`prompt_rate_answers`); otherwise the decode decides.
+  (`prompt_rate_answers`); otherwise the decode decides, less what the device's prompt lags by
+  (`plan.shared-cache.prompt-lag`).
 - The cache is the stream's cache, less what the ceiling was raised by for offering it to the kernel
   (`Ledger::offered_raise`: a device buffer cannot be dropped, so the margin stands whole), plus the
   device's private share, held to what the device's backend
@@ -1406,6 +1476,20 @@ flowchart TD
 - No draft, one that failed to open twice, a session that samples, or a draft with no price → the side
   stands at its rate alone.
 - A plan made again with a draft file armed (`plan.draft-home`) reads that draft's rate the same way.
+
+#### `plan.shared-cache.prompt-lag` — A device slower on prompts, before any load timed one there
+- parent: `plan.shared-cache`
+- when: no two timed prompts to weigh
+- code: `core/src/plan/rule_shared_device.cpp` · `shared_device_cache`
+- condition: `const RequestCosts rc = add_prompt_lag(`
+- The device computes every prompt there. The stream's prompts are computed by the prefill device the
+  streaming plan armed, else by the cores (`prompt_rate`). Both rates are the probe's, on a real layer of
+  this model as wide as a prompt (`wide_matmul_gibs`, `host_wide_matmul_gibs`).
+- The device is slower → a request there costs the difference more, for the prompt tokens this machine's
+  requests bring with each decoded one (`prompt_lag_seconds`, `add_prompt_lag`, `bmoe/serving_side.h`).
+- As fast or faster, or a rate not probed → nothing is added: a price of the compute alone is the least a
+  prompt can take, so it rules a side out and never recommends one.
+- Two prompts timed here on alike lengths are weighed as timed, and this is not read.
 
 #### `plan.shared-cache.copied` — No fill lanes: the cache's misses priced as the copy they are
 - parent: `plan.shared-cache`
@@ -1493,8 +1577,9 @@ flowchart TD
 - condition: `if (!pl.fitted || pl.n_gpu_layers <= 0 || !m.is_moe || m.n_moe_layer == 0) return false;`
 - It applies to a device with memory of its own, once every layer's dense part is on it. The
   device's spare memory then holds experts (`device_cache_mb`, llama.cpp's MoE cache), less a typed
-  draft's bytes and what the device kept after a context on an earlier load
-  (`MeasuredKnobs::device_pool_residue_mb`, left as `device_cache_headroom_mb`).
+  draft's bytes and what the backend takes for itself: what a pass as wide as the graph takes while it is
+  computed (`ComputeDevice::pass_work_bytes`, probed), and what the device kept after a context on an
+  earlier load (`MeasuredKnobs::device_pool_residue_mb`, left as `device_cache_headroom_mb`).
 - It returns early in any of these cases:
   - `device-cache-mb`, `gpu-layers` or `tensor-overrides` is pinned;
   - overlap is pinned on;
@@ -1641,13 +1726,13 @@ flowchart TD
 - Nothing timed → the copy (`expert_host_buffer = <device>`), unless the mapping uploaded 10% faster;
   the load times its side, unless another side is being timed or it drafts.
 
-#### `plan.staging.drafting` — A draft armed after the copy's rule times nothing for the copy
+#### `plan.staging.drafting` — A draft armed after the copy's rule times nothing for the copy or width
 - parent: `plan.staging`
 - code: `core/src/plan/planner.cpp` · `plan_run`
-- condition: `if (p.config.spec.enabled()) p.config.trial.staging_side = -1;`
-- The draft is decided last (`plan.spec`), after the copy's rule armed its trial. A load that drafts
-  keeps no rate for the copy's side (`record_side_rate`) → the copy's trial is dropped, and the load
-  serves the side the copy's rule chose. Left armed, the trial came back on every load and never
+- condition: `if (p.config.spec.enabled()) {`
+- The draft is decided last (`plan.spec`), after the copy's and width's rules armed their trials. A load that drafts
+  keeps no rate for those sides (`record_side_rate`) → both trials are dropped, and the load
+  serves the sides those rules chose. Left armed, the trial came back on every load and never
   closed.
 
 #### `plan.resident` — The model is held resident: no streaming
@@ -1741,13 +1826,14 @@ flowchart TD
 - The first of these that applies decides:
   1. no device, or all broken → off;
   2. refused for this model (it failed its check, or was armed unconfirmed twice) → off;
-  3. wide matmuls unmeasured → off;
-  4. wrong results → off;
-  5. not 10% faster than the host on a long prompt (the layer timed 512 tokens wide, the
+  3. cannot address one expert at a time (buffer layout pads or re-lays out an expert tensor) → off;
+  4. wide matmuls unmeasured → off;
+  5. wrong results → off;
+  6. not 10% faster than the host on a long prompt (the layer timed 512 tokens wide, the
      narrowest graph a plan computes one in) → off;
-  6. a conflict: device layers, row streaming, a draft as wide as the prefill floor, decide's
+  7. a conflict: device layers, row streaming, a draft as wide as the prefill floor, decide's
      prefix cache, a width or context under the floor → off;
-  7. otherwise → `plan.prefill.fit`.
+  8. otherwise → `plan.prefill.fit`.
 
 #### `plan.prefill.fit` — Fit the prefill device's slots
 - parent: `plan.prefill.survey`
@@ -1932,7 +2018,10 @@ flowchart TD
 - Asked by `plan_run` on the plan as it will serve. The model has a draft
   (`draft_options`: its own MTP head, inside the file or a paired file, `ModelProfile::mtp_head_file`,
   and a draft model the front-end paired with it, `ModelProfile::drafter`), the front-end keeps
-  records, `spec` and `trial-spec` are not pinned, no draft is armed, and this load times no other side and checks no device's answers.
+  records, `spec` and `trial-spec` are not pinned, no draft is armed, and this load times no other side
+  (the copy's and width's trials yield to it, and on a device expert cache `device_tier == 1` also yields;
+  on an unconfirmed `answer_device` check, only an inline MTP head arms on Load 1 while external head/drafter
+  files wait for Load 2).
   Otherwise → nothing.
 - Each draft is armed as it would run, at each width it may run at (a typed `--draft`; the width its
   load was measured at; else `draft_tokens` 3 and `draft_tokens_wide` 5): a draft model names the
@@ -2045,6 +2134,7 @@ flowchart TD
     open_answer_check_cache["<b>open.answer-check-cache</b><br/>The same comparison, once a device expert cache is armed"]
     open_answer_reference["<b>open.answer.reference</b><br/>The reference: held whole, or streamed"]
     open_answer_verdict["<b>open.answer.verdict</b><br/>Confirmed, differs, or could not compare"]
+    open_answer_lost["<b>open.answer.lost</b><br/>Differs, or a device lost under the check?"]
     open_answer_weigh["<b>open.answer.weigh</b><br/>Confirmed, but are the cores faster for this model's requests?"]
     open_sampler["<b>open.sampler</b><br/>The session's sampler"]
     open_spec["<b>open.spec</b><br/>Speculation and checkpoints"]
@@ -2060,7 +2150,7 @@ flowchart TD
     open_stream_overlap_map["<b>open.stream.overlap-map</b><br/>The overlap ready map"]
     open_stream_dense["<b>open.stream.dense</b><br/>How the dense weights are held"]
     open_stream_dense_held_back["<b>open.stream.dense.held-back</b><br/>Oversized or named tensors stay mapped"]
-    open_stream_dense_pin_fit["<b>open.stream.dense.pin-fit</b><br/>Pin while it fits, then ordinary memory"]
+    open_stream_dense_pin_fit["<b>open.stream.dense.pin-fit</b><br/>Pinned whole, or copied whole"]
     open_stream_dense_rows["<b>open.stream.dense.rows</b><br/>Row tables that qualify"]
     open_stream_release["<b>open.stream.release</b><br/>Hand the model's mapping back"]
     open_stream_drop_page_cache["<b>open.stream.drop-page-cache</b><br/>Hand the page cache back"]
@@ -2110,6 +2200,7 @@ flowchart TD
     open_ctx_v_f16 -->|"still no context"| open_ctx_ubatch_halve
     open_answer_check -->|"checking"| open_answer_reference
     open_answer_check -->|"checking"| open_answer_verdict
+    open_answer_verdict -->|"differs"| open_answer_lost
     open_answer_check -->|"confirmed"| open_answer_weigh
     open_stream -->|"streaming"| open_stream_bind
     open_stream_bind -->|"capturing"| open_stream_servable
@@ -2465,6 +2556,15 @@ flowchart TD
 - `matches` = the rows' next tokens agree at `verify_min_agree`.
 - The context too narrow, the probe not tokenizing, or a decode or copy failing → Unchecked.
 
+#### `open.answer.lost` — Differs, or a device lost under the check?
+- parent: `open.answer.verdict`
+- when: differs
+- code: `core/src/engine/device_answer.cpp` · `check_device_answer`
+- condition: `if (a.verdict == DeviceAnswer::Verdict::Differs && !decode_probe(placed, probe, widths, n_vocab, dev_rows)) {`
+- The sequence is decoded on the device once more. It fails → Unchecked: a device lost on its last piece
+  left rows nobody computed, and no word is kept against its answers.
+- It decodes → Differs stands.
+
 #### `open.answer.weigh` — Confirmed, but are the cores faster for this model's requests?
 - parent: `open.answer-check`
 - when: confirmed
@@ -2591,13 +2691,14 @@ flowchart TD
 - condition: `const bool too_large = avail && d.size > avail;`
 - A tensor larger than the memory available, or named in `dense_mapped` → left mapped.
 
-#### `open.stream.dense.pin-fit` — Pin while it fits, then ordinary memory
+#### `open.stream.dense.pin-fit` — Pinned whole, or copied whole
 - parent: `open.stream.dense`
 - when: Pinned
 - code: `core/src/moe/dense_weights.cpp` · `DenseWeights::read_anonymous`
 - condition: `const bool too_big = pinned && held > pio::pinned_max_bytes();`
-- Past the platform's pinned maximum, or after a pinned allocation fails → the rest is ordinary
-  private memory.
+- A tensor past the platform's pinned maximum → ordinary private memory, that tensor alone.
+- A pinned allocation is refused → every pinned buffer is freed and the whole set is read again as
+  Anonymous.
 
 #### `open.stream.dense.rows` — Row tables that qualify
 - parent: `open.stream.dense`
@@ -2903,12 +3004,15 @@ flowchart TD
     req_render_fallback["<b>req.render.fallback</b><br/>Thinking off when neither the flag nor a prefill works"]
     req_render_thinking_summary["<b>req.render.thinking-summary</b><br/>Record how the fallback was applied"]
     req_render_effort["<b>req.render.effort</b><br/>The reasoning effort passed to the template, or not"]
+    req_render_effort_setting["<b>req.render.effort.setting</b><br/>A saved level the template is known to refuse"]
+    req_render_effort_saved["<b>req.render.effort.saved</b><br/>A saved level the template raised on"]
     req_render_effort_refusal["<b>req.render.effort-refusal</b><br/>Reject an unsupported level before rendering"]
     req_render_effort_raised["<b>req.render.effort-raised</b><br/>Identify a level the analyzer did not try"]
     req_render_grammar["<b>req.render.grammar</b><br/>The request's grammar, or the template's tool grammar"]
     req_render_parallel["<b>req.render.parallel</b><br/>Several tool calls in one turn: the request's, or the template's"]
     req_tokenize["<b>req.tokenize</b><br/>Text or images"]
     req_budget["<b>req.budget</b><br/>The answer budget"]
+    req_trim_history["<b>req.trim-history</b><br/>Keep a window of complete turns for human chat"]
     req_reuse["<b>req.reuse</b><br/>Reuse the KV prefix this conversation already holds"]
     req_reuse_cut["<b>req.reuse.cut</b><br/>Cut the KV, or restore a checkpoint"]
     req_checkpoint_restore["<b>req.checkpoint.restore</b><br/>Which checkpoint can be restored"]
@@ -2920,6 +3024,7 @@ flowchart TD
     req_prefill_fail["<b>req.prefill.fail</b><br/>A prefill decode failed"]
     req_trial_resume["<b>req.trial.resume</b><br/>Resume this load's trial before decoding"]
     req_sampler["<b>req.sampler</b><br/>The request's sampling, or the session's"]
+    req_sampler_backend["<b>req.sampler.backend</b><br/>Sample greedy tokens on the backend device"]
     req_reasoning_budget["<b>req.reasoning-budget</b><br/>A reasoning span past its budget: its close is forced"]
     req_grammar["<b>req.grammar</b><br/>A token the grammar refuses"]
     req_decode_eog["<b>req.decode.eog</b><br/>End of generation"]
@@ -2937,7 +3042,10 @@ flowchart TD
     req_end_check["<b>req.end-check</b><br/>Stop the loop"]
     req_parse["<b>req.parse</b><br/>Parse the answer"]
     req_trim["<b>req.trim</b><br/>Trim the KV past what was emitted"]
-    req_backend_failed["<b>req.backend-failed</b><br/>A compute backend throws in the middle of a turn"]
+    req_backend_failed["<b>req.backend-failed</b><br/>A compute backend fails in the middle of a turn"]
+    req_backend_failed_width["<b>req.backend-failed.width</b><br/>Keep the width the device failed at"]
+    req_backend_failed_lost["<b>req.backend-failed.lost</b><br/>A graph that failed, or a device lost?"]
+    req_backend_failed_close["<b>req.backend-failed.close</b><br/>Close the contexts, or leave them?"]
     req_finish["<b>req.finish</b><br/>Keep the turn, or roll it back"]
     req_abort["<b>req.abort</b><br/>Abort a graph"]
     req_ppl["<b>req.ppl</b><br/>Perplexity: stepped, or in pieces"]
@@ -2946,17 +3054,21 @@ flowchart TD
     req_render -->|"chat"| req_render_fallback
     req_render_fallback -->|"rendered"| req_render_thinking_summary
     req_render -->|"chat"| req_render_effort
+    req_render_effort --> req_render_effort_setting
+    req_render_effort -->|"the template raised"| req_render_effort_saved
     req_render_effort -->|"before render"| req_render_effort_refusal
     req_render_effort -->|"render failed"| req_render_effort_raised
     req_render -->|"chat"| req_render_grammar
     req_render -->|"tools"| req_render_parallel
     req_tokenize -->|"tokenized"| req_budget
+    req_tokenize -->|"prompt does not fit"| req_trim_history
     req_reuse -->|"prefix shorter than the KV"| req_reuse_cut
     req_reuse_cut -->|"cannot cut"| req_checkpoint_restore
     req_prefill_chunk -->|"each piece"| req_checkpoint_create
     req_prefill_chunk -->|"each piece"| req_prefill_place
     req_prefill_chunk -->|"each piece"| req_prefill_batch
     req_prefill_chunk -->|"decode failed"| req_prefill_fail
+    req_sampler -->|"greedy, plain logits"| req_sampler_backend
     req_draft -->|"n-gram"| req_draft_ngram
     req_verify -->|"failed"| req_decode_fail
     req_verify -->|"decoded"| req_accept
@@ -2964,6 +3076,9 @@ flowchart TD
     req_trial -->|"draft-off windows timed"| req_trial_draft_off
     req_trial -->|"trial running"| req_trial_window
     req_trial -->|"overlap stage"| req_trial_overlap_flip
+    req_backend_failed -->|"failed"| req_backend_failed_width
+    req_backend_failed_width -->|"the error was returned"| req_backend_failed_lost
+    req_backend_failed -->|"a context is freed"| req_backend_failed_close
     req_new_chat -.-> req_render
     req_render -.-> req_tokenize
     req_tokenize -.-> req_reuse
@@ -3041,7 +3156,23 @@ flowchart TD
 - condition: `if (!effort.empty())`
 - Pass the resolved level to the template. Outside `req.render.fallback`, only a thinking turn
   gets a non-off level and only a non-thinking turn gets a supported off level.
-- A level the template is known to raise on → refused before rendering, with the levels it takes.
+
+#### `req.render.effort.setting` — A saved level the template is known to refuse
+- parent: `req.render.effort`
+- code: `core/src/engine/thinking_control.cpp` · `resolve_thinking`
+- condition: `if (req.effort_from_settings) {`
+- The person's setting, one for every model → the level is left out with a line in the log: the template's
+  default holds, or the least level in `req.render.fallback`.
+- The request's own level → `req.render.effort-refusal`.
+
+#### `req.render.effort.saved` — A saved level the template raised on
+- parent: `req.render.effort`
+- when: the template raised
+- code: `core/src/engine/thinking_control.cpp` · `render_with_effort`
+- condition: `if (raised.empty()) throw;`
+- llama.cpp tries the levels it knows, and a setting is free text. The level is the setting's and is what the
+  template refused (`effort_raised`) → the turn is rendered again without it.
+- The request's own level, or another cause → the turn is refused.
 
 #### `req.render.effort-refusal` — Reject an unsupported level before rendering
 - parent: `req.render.effort`
@@ -3092,6 +3223,15 @@ flowchart TD
 - condition: `n_predict = req.n_predict > 0 ? std::min(req.n_predict, ctx_room) : ctx_room;`
 - No room left (8 tokens are kept for the turn's end) → ContextFull.
 - Otherwise → the request's budget, capped at the room, or the whole room.
+
+#### `req.trim-history` — Keep a window of complete turns for human chat
+- parent: `req.tokenize`
+- when: prompt does not fit
+- code: `core/src/engine/turn_prompt.cpp` · `Turn::prepare`
+- condition: `if (!req.trim_chat_history || res.error_kind != RunError::ContextFull) return false;`
+- A protocol request returns its original error. A local plain chat tries suffixes beginning at a user
+  message with all system messages retained. After a successful trim, forget every old checkpoint
+  and prefill the selected prompt once from an empty memory.
 
 #### `req.reuse` — Reuse the KV prefix this conversation already holds
 - parent: —
@@ -3191,6 +3331,20 @@ flowchart TD
   reset between the turns of a chat, so a penalty there would count every earlier conversation.
   Zero temperature with no penalties or bias is argmax.
 
+#### `req.sampler.backend` — Sample greedy tokens on the backend device
+- parent: `req.sampler`
+- when: greedy, plain logits
+- code: `core/src/engine/backend_sampler.cpp` · `classify_backend_sampler`
+- condition: `if (grammar_active || req.n_probs > 0) return out;`
+- condition: `if (!r.logit_bias.empty()) return out;`
+- condition: `if (repeat != 1.0f || frequency != 0.0f || presence != 0.0f) return out;`
+- condition: `if (temp > 0.0f) return out;`
+- Eligible (`temp <= 0`, no grammar, no `n_probs`, no `logit_bias`, no penalties) → attach a greedy
+  chain via `llama_set_sampler` and read tokens via `llama_get_sampled_token_ith` on plain and
+  speculative verify batches, skipping the full-vocabulary D2H logits copy.
+- Otherwise, or if the backend refuses or returns `LLAMA_TOKEN_NULL` → fall back to the host path
+  (`llama_get_logits_ith`).
+
 #### `req.reasoning-budget` — A reasoning span past its budget: its close is forced
 - parent: —
 - code: `core/src/engine/turn_decode.cpp` · `Turn::sample`
@@ -3242,7 +3396,7 @@ flowchart TD
 - parent: `req.verify`
 - when: failed
 - code: `core/src/engine/turn_decode.cpp` · `Turn::decode`
-- condition: `if (verify_decode(s) != 0) {`
+- condition: `if (rc != 0) {`
 - Cancelled → the loop ends, and `finish` rolls back.
 - The stream failed → an I/O error. Otherwise → a decode error.
 
@@ -3289,8 +3443,9 @@ flowchart TD
 - condition: `if (trials.draft_off_ratio > 0.0) {`
 - Recorded where the drafting side's rate is (`record_side_rate`): `no_spec_tps` = that rate times the
   windows' ratio, so both are a whole load's rate alike; `no_spec_prompt_tps` from the prompts less the
-  draft's walk. The plan after weighs the sides with no load of its own without a draft
-  (`plan.spec.sides`).
+  draft's walk. On a device expert cache, `device_cache_tps`, `device_cache_draft_tps`, and the
+  undrafted cache prompt rate are also recorded from the same load. The plan after weighs the sides
+  with no load of its own without a draft (`plan.spec.sides`).
 
 #### `req.trial.window` — A trial window closes: settle, cut, decide
 - parent: `req.trial`
@@ -3332,19 +3487,50 @@ flowchart TD
   - with chat → to the kept prefix;
   - otherwise → removed (cleared if that fails).
 
-#### `req.backend-failed` — A compute backend throws in the middle of a turn
+#### `req.backend-failed` — A compute backend fails in the middle of a turn
 - parent: —
 - code: `core/src/engine/session_turn.cpp` · `Session::generate`
 - condition: `} catch (const std::exception & e) {`
-- condition: `if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {`
-- A backend that loses its device throws from inside `llama_decode` (ggml's Vulkan backend does on a
-  device lost). Caught around the prefill and the decode → the turn fails as a failed decode does
-  (`RunError::Failed`, not recoverable: `srv.chat.error` closes the session).
-- Where the throw came from a prompt pass (`Impl::prompt_pass`, around every prefill decode) and a
-  device computes part of the graph → that pass's width is recorded
-  (`MeasuredKnobs::device_failed_width`, the narrowest of the record's), and `plan.failed-width`
-  halves it on the next plan. A throw from anything else (a decode step, a host allocation, an
-  encoder) fails the turn and records nothing.
+- A backend that loses its device fails the graph, and `llama_decode` returns an error (ggml's Vulkan
+  backend), or throws from inside it. A throw is caught around the prefill and the decode → the turn
+  fails as a failed decode does (`RunError::Failed`, not recoverable: `srv.chat.error` closes the
+  session).
+
+#### `req.backend-failed.width` — Keep the width the device failed at
+- parent: `req.backend-failed`
+- when: failed
+- code: `core/src/engine/session_turn.cpp` · `Impl::keep_failed_width`
+- condition: `if (!trials.result.keep_failed_width(prompt_widest_pass, (int) llama_n_ubatch(ctx.get()))) return;`
+- It failed under a prompt pass (`Impl::prompt_pass`, around every prefill decode), or on the first
+  graph after the prompt, and a device computes part of the graph → the width of the prompt's widest
+  pass is recorded (`MeasuredKnobs::device_failed_width`, the narrowest of the record's), and
+  `plan.failed-width` halves it on the next plan. The widest, not the one that reported it: a device's
+  graph is queued, so a loss shows on a later one.
+- A widest pass narrower than both the run's graph and the narrowest a plan chooses → nothing recorded:
+  a loss under a few tokens says nothing about the width.
+- Anything else (a later decode step, a host allocation, an encoder) → nothing recorded.
+
+#### `req.backend-failed.lost` — A graph that failed, or a device lost?
+- parent: `req.backend-failed.width`
+- when: the error was returned
+- code: `core/src/engine/session_turn.cpp` · `Impl::keep_failed_width_if_lost`
+- condition: `if (rc == decode_backend_failed && device_lost()) keep_failed_width();`
+- A device of the run cannot compute one addition on a backend opened anew → it is lost, and the width is
+  recorded.
+- They all can → the graph failed for the moment (Metal, out of memory another program held): the turn
+  failed, and nothing is recorded, since the record narrows every later plan.
+
+#### `req.backend-failed.close` — Close the contexts, or leave them?
+- parent: `req.backend-failed`
+- when: a context is freed
+- code: `core/src/engine/context_close.cpp` · `contexts_can_close`
+- condition: `for (llama_context * c : contexts) {`
+- llama.cpp waits for a context's backends inside its destructor, and a backend that lost its device may
+  throw there, which ends the process. The wait is asked for first, where the throw is caught. The
+  target's context and the draft's are asked together, since one is opened on the other.
+- Every backend answers → they are freed.
+- One throws → they are left as they are, with an error in the log, and the rest of the session closes.
+  `bmoe::backend_lost` is true from then on, and a server ends (`srv.backend-lost`).
 
 #### `req.finish` — Keep the turn, or roll it back
 - parent: —
@@ -3393,6 +3579,7 @@ flowchart TD
     tok_topk["<b>tok.topk</b><br/>The router chose: per MoE layer"]
     tok_drop_close["<b>tok.drop.close</b><br/>The previous layer's drop never saw its last weight node: load it now"]
     tok_device_ids["<b>tok.device-ids</b><br/>Router ids on a device"]
+    tok_device_ids_lost["<b>tok.device-ids.lost</b><br/>An id no expert has"]
     tok_substitute["<b>tok.substitute</b><br/>Prefer resident experts (lossy)"]
     tok_route_ahead["<b>tok.route-ahead</b><br/>Route-ahead (lossy): predict and override a later layer's choice"]
     tok_route_ahead_watchdog["<b>tok.route-ahead.watchdog</b><br/>Route-ahead disarms itself when it drifts"]
@@ -3413,6 +3600,7 @@ flowchart TD
     tok_budget["<b>tok.budget</b><br/>Move the cache budget between tokens"]
     tok_topk -->|"streaming"| tok_drop_close
     tok_topk -->|"streaming"| tok_device_ids
+    tok_device_ids -->|"copied"| tok_device_ids_lost
     tok_topk -->|"streaming"| tok_substitute
     tok_topk -->|"streaming"| tok_route_ahead
     tok_route_ahead -->|"submitting"| tok_route_ahead_watchdog
@@ -3494,6 +3682,14 @@ flowchart TD
 - condition: `if (!on_host) {`
 - The ids are copied to the host. Such a layer skips substitution, route-ahead and drop. It still
   loads.
+
+#### `tok.device-ids.lost` — An id no expert has
+- parent: `tok.device-ids`
+- when: copied
+- code: `core/src/moe/router_hook.cpp` · `RouterHook::check_device_routing`
+- condition: `if (e < 0 || e >= n)`
+- The device failed under the graph and its copy was never made. Thrown → the turn fails
+  (`req.backend-failed`), before the experts' matmul reads the id.
 
 #### `tok.substitute` — Prefer resident experts (lossy)
 - parent: `tok.topk`

@@ -60,8 +60,9 @@ constexpr size_t k_max_queued_requests = 64;
 // A request body: a conversation with its images inline as base64 (a screenshot is a few MiB, a
 // third more once encoded), never a model file.
 constexpr size_t k_max_request_bytes = 64ull << 20;
-// How often a server started by an app (--parent-pid) looks for it.
-constexpr std::chrono::seconds k_parent_poll_interval{1};
+// How often a server looks for a reason to end by itself: the app that started it gone (--parent-pid), or a
+// compute backend lost.
+constexpr std::chrono::seconds k_end_poll_interval{1};
 // A client that vanishes without closing (a phone that drops off Wi-Fi) is invisible to the checks
 // above: nothing comes back to read, and pings that small never fill the send buffer, so without a
 // bound from TCP its stream would keep one of the few places until the stack's own retransmission
@@ -550,8 +551,9 @@ void mount_ui(httplib::Server & svr, const std::string & ui_dir) {
 }
 
 // Serves until stopped: by the embedder (Embedding::listening), by the end of the process that
-// started this server (--parent-pid), or by the process's own end.
-void serve_until_stopped(
+// started this server (--parent-pid), by the loss of a compute backend, or by the process's own end.
+// Returns run()'s exit code.
+int serve_until_stopped(
     httplib::Server & svr, App & app, const Options & o, const Embedding & embedding, Startup & startup) {
     // A stop ends what keeps a worker busy first (a generation, every event stream), since the
     // server's stop waits for its workers.
@@ -563,29 +565,50 @@ void serve_until_stopped(
         svr.stop();
     };
     if (embedding.listening) embedding.listening(stop);
-    // The app that started this server is looked for every second; once it is gone, so is the
-    // server, whatever ended the app.
+    // Looked at every second, on a thread of its own: a stop waits for the workers and the agent's runs,
+    // so none of them may ask for it.
+    const std::function<bool()> lost =
+        embedding.seams && embedding.seams->backend_lost ? embedding.seams->backend_lost : bmoe::backend_lost;
+    const bool own_process = !embedding.listening;
     std::atomic<bool> listening_done{false};
-    std::thread parent_watch;
-    if (o.parent_pid > 0)
-        parent_watch = std::thread([&] {
+    int exit_code = 0;
+    std::thread end_watch;
+    if (o.parent_pid > 0 || own_process)
+        end_watch = std::thread([&] {
+            bool lost_before = false;
             while (!listening_done) {
-                if (!platform::process_alive(o.parent_pid)) {
+                // The app that started this server is gone, whatever ended it: so is the server.
+                if (o.parent_pid > 0 && !platform::process_alive(o.parent_pid)) {
                     std::fprintf(stderr, "bmoe-server: the process that started it (%ld) ended; stopping\n",
                                  o.parent_pid);
                     stop();
                     return;
                 }
-                std::this_thread::sleep_for(k_parent_poll_interval);
+                // The device and what was left on it come back only with a new process. Seen twice, so the
+                // turn that lost it is reported to every client first; an answer on its way is finished by
+                // the stop itself. In an app's own process there is nothing to end but the app.
+                // dt:srv.backend-lost
+                if (own_process && lost()) {
+                    if (lost_before) {
+                        std::fprintf(stderr, "bmoe-server: a compute device was lost, and with it the memory it held "
+                                             "until this process ends; stopping, to be started again\n");
+                        exit_code = k_exit_backend_lost;
+                        stop();
+                        return;
+                    }
+                    lost_before = true;
+                }
+                std::this_thread::sleep_for(k_end_poll_interval);
             }
         });
     startup.serve();
     listening_done = true;
-    if (parent_watch.joinable()) parent_watch.join();
+    if (end_watch.joinable()) end_watch.join();
     if (embedding.listening) embedding.listening(nullptr);
     // Every run and the scheduler end here, before the host they ask goes away.
     app.agent->shutdown();
     app.bus.close_all();
+    return exit_code;
 }
 
 } // namespace
@@ -702,8 +725,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     }
     startup.publish();
     if (o.open_browser || (argc == 1 && platform::started_by_double_click())) platform::open_url(url);
-    serve_until_stopped(svr, app, o, embedding, startup);
-    return 0;
+    return serve_until_stopped(svr, app, o, embedding, startup);
 }
 
 } // namespace bmoe::server

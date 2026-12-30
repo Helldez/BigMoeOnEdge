@@ -56,10 +56,18 @@ __attribute__((availability(android, introduced = 26))) bool ahwb_alloc(size_t s
     d.usage = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN;
 
     AHardwareBuffer * buf = nullptr;
-    if (AHardwareBuffer_allocate(&d, &buf) != 0 || !buf) return false;
+    int err = AHardwareBuffer_allocate(&d, &buf);
+    if (err != 0 || !buf) {
+        out->refused_by = "AHardwareBuffer_allocate";
+        out->error = err;
+        return false;
+    }
     void * p = nullptr;
-    if (AHardwareBuffer_lock(buf, d.usage, -1, nullptr, &p) != 0 || !p) {
+    err = AHardwareBuffer_lock(buf, d.usage, -1, nullptr, &p);
+    if (err != 0 || !p) {
         AHardwareBuffer_release(buf);
+        out->refused_by = "AHardwareBuffer_lock";
+        out->error = err;
         return false;
     }
     out->base = p;
@@ -168,8 +176,14 @@ LockLimit lock_in_place_limit() {
 bool pinned_alloc(size_t sz, PinnedAlloc * out) {
     if (!sz || !out) return false;
     void * p = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) return false;
+    if (p == MAP_FAILED) {
+        out->refused_by = "mmap";
+        out->error = errno;
+        return false;
+    }
     if (mlock(p, sz) != 0) { // over the limit: say so by failing, as a full device would
+        out->refused_by = "mlock";
+        out->error = errno;
         munmap(p, sz);
         return false;
     }

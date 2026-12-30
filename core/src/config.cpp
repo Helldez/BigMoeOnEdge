@@ -170,6 +170,8 @@ const std::vector<RangeRule> & range_rules() {
          " (0 is as far as the context goes)"},
         {"reasoning-budget", Sides::Lower, [](const RunConfig & c) { return (double) c.reasoning_budget; }, always,
          ": -1 is no limit, 0 no reasoning, anything else a number of tokens"},
+        {"agent-rounds", Sides::Lower, [](const RunConfig & c) { return (double) c.agent_rounds; }, always,
+         " (0 never asks)"},
         {"threads", Sides::Lower, [](const RunConfig & c) { return (double) c.n_threads; }, always, ""},
         {"ctx-size", Sides::Lower, [](const RunConfig & c) { return (double) c.n_ctx; }, always, " token"},
         {"ctx-checkpoints", Sides::Lower, [](const RunConfig & c) { return (double) c.ctx_checkpoints; }, always,

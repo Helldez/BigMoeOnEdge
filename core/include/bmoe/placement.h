@@ -142,6 +142,11 @@ struct Placement {
     uint64_t host_compute_per_token = 0;
     uint64_t device_compute_per_token = 0;
 
+    // The values in one row of the target's hidden states an MTP head reads, as llama.cpp sizes it: the
+    // model's width, or a multiple of it on a model with several residual streams. 0: not asked, and the
+    // model's width stands for it.
+    uint32_t head_row_width = 0;
+
     // This placement as it would be with the widest graph `width` tokens wide: the same placement,
     // with the compute buffers and every sum that contains them moved along the measured slope.
     // Unchanged when the slope is not known or `width` is the width it was projected at.

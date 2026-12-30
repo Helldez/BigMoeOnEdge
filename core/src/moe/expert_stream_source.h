@@ -92,6 +92,9 @@ public:
     // The row policy after init, for the graph adapter that must make rows present before a gather
     // node runs; null when nothing qualified. Its accounting, for telemetry, is row_stats().
     IRowSource * row_source() const { return dense_.row_source(); }
+
+    // How the dense weights are held, which is not always as asked (DenseWeights::mode). After init.
+    DenseWeightsMode dense_weights_mode() const { return dense_.mode(); }
     // Reopen every reader that will serve decode (expert lanes and row tables). Only legal between
     // init and the first decode, when the workers are idle and nothing is queued; checked under the
     // queue lock. See FileReader::reopen.
@@ -126,6 +129,7 @@ public:
     // instead of computing on a half-read expert.
     bool fatal() const { return fatal_.load(std::memory_order_acquire); }
     void mark_fatal() override { fatal_.store(true, std::memory_order_release); }
+    int n_experts() const override { return n_expert_; }
 
     // Explicitly set the cache budget in bytes and evict down to it immediately (clamped to the
     // full expert-set size). PRECONDITION: no decode in flight — the caller must not be inside a

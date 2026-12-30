@@ -285,6 +285,8 @@ bool parse_chat_request(const json & body, const RunConfig & cfg, OpenAiChatRequ
         turn.reasoning_effort = body["reasoning_effort"].get<std::string>();
     else if (kwargs.is_object() && kwargs.contains("reasoning_effort") && kwargs["reasoning_effort"].is_string())
         turn.reasoning_effort = kwargs["reasoning_effort"].get<std::string>();
+    else
+        turn.effort_from_settings = true;
     // Thinking, most specific first: this server's own field, the template argument llama.cpp
     // clients send, then the effort level: "none" and "off" are off, any other level asks for
     // reasoning (think_with_effort), and no level keeps the configured switch.

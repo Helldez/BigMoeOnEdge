@@ -165,7 +165,8 @@ void RouterHook::record_topk(ggml_tensor * t, int il) {
     if (il < 0) return;
     const int nu = (int) t->ne[0], nt = (int) t->ne[1];
     const char * ids = (const char *) t->data;
-    if (!host_readable(t)) {
+    const bool on_host = host_readable(t);
+    if (!on_host) {
         staged_ids_.resize(ggml_nbytes(t));
         ggml_backend_tensor_get(t, staged_ids_.data(), 0, staged_ids_.size());
         ids = staged_ids_.data();
@@ -174,6 +175,7 @@ void RouterHook::record_topk(ggml_tensor * t, int il) {
     for (int j = 0; j < nt; ++j)
         for (int k = 0; k < nu; ++k)
             gathered_.push_back(*(const int32_t *) (ids + (size_t) j * t->nb[1] + (size_t) k * t->nb[0]));
+    if (!on_host) check_device_routing(t, il);
     rec_.batches.push_back({(uint32_t) il, rec_decode_, gathered_});
 }
 

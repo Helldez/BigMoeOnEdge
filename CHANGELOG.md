@@ -10,6 +10,94 @@ Semantic Versioning.
 - **Thinking off limits reasoning when the template cannot switch it off** (#938). The engine
   closes the reasoning span immediately and uses the lowest available effort unless you set a
   budget or level. The API and web chat report the fallback.
+- **Connect edits YAML settings written in braces** (#966). An agent's settings file whose whole content, or
+  whose `providers`, is in YAML's flow style (`{providers: {other: {...}}}`), as Oh My Pi's `models.yml` can be,
+  was refused with "the settings are not a YAML mapping". In two layouts, everything in braces on one line and
+  braces opening on the line below their key, Connect went ahead and added a block after them, which left a file the
+  agent could not read (the copy it keeps beside the file was intact). The key now goes inside the braces, and
+  Disconnect gives the file back byte for byte. YAML the editor does not read (anchors, tags) is still refused and
+  left as it is.
+
+## [0.60.0] - 2026-12-25
+
+### Added
+- **llama.cpp moved to upstream `d5805a3` of 2026-12-23** (b13683), 182 commits past the 0.58 base. The fork's
+  commits moved with it, and one is new ([docs/seam.md](docs/seam.md)). With it come, for the hardware each names:
+  IQ-quantized experts on Adreno GPUs over OpenCL, and OpenCL kernels cached on disk; fused expert kernels and
+  replayed command buffers on Vulkan, and expert matmuls on Adreno through Vulkan; grouped matrix-vector products
+  and faster prompts for Q2_K, Q3_K and IQ2 on CUDA; BF16 and ternary (TQ1_0) operators on Metal. Their speed on those
+  devices is upstream's claim, not measured here yet.
+- **A DFlash drafter is measured before it is placed.** Its context opens only beside the model's, so the plan used to
+  charge it from its file and header; now it is fitted with the model, and what the model keeps for it to read is
+  charged on top.
+
+### Changed
+- **The README opens on a drawing of how the engine works**, silent and in a loop: a model larger than the
+  memory, the plan for a machine, the same plan on other hardware, and any MoE model, quantization and
+  system. In light and dark, in every language's README, with a link to the full video with a voice.
+- **Prompts may tokenize differently on some models**: upstream fixed how text is split before tokenizing for AFMoE,
+  Laguna, Tiny Aya, SuperBPE, GPT-4o, Tekken and DeepSeek LLM vocabularies. Answers of models whose activation is the
+  exact GELU may differ in the last digits from 0.59's.
+- **The Android NPU build takes its toolchain image from llama.cpp's Hexagon manifest**, pinned by digest, instead of a
+  tag that can move under a release.
+- **The engine log says why pinned memory was refused, and how the engine ended** (#949). A dense weight
+  the system will not pin is named with its size, the call that refused it, its error and the memory
+  available at that moment. The line used to print the engine's own per-buffer maximum, which was not
+  the limit that had been hit. On Android the log's last line is now the engine's exit code.
+- **A long agent task asks before it stops** (#947). After 30 rounds of tool calls on one message the
+  agent used to stop, and going on meant another message, which reads the whole context again: on a
+  machine without a GPU, with a long context, that can take hours. Now it pauses and asks, in every mode;
+  Keep going goes on in the same run with nothing read again. The count is a setting, Agent rounds before
+  asking (`--agent-rounds`, 0 never asks). A scheduled task, with nobody to ask, still stops there.
+- **Loading a model again no longer measures the storage again.** The server keeps what the storage probe
+  measured on a model file while it runs, and an auto load of the same file (same size and modification
+  time) plans from it. A plan asked for (`GET /api/plan`) still measures every time, and `bmoe-cli` is
+  unchanged.
+
+### Fixed
+- **A GPU slow at reading prompts is no longer tried for a streamed model on its answer speed alone.** On a
+  machine whose GPU shares the memory, `--auto` weighs the model streamed on the cores against the GPU with
+  a cache of experts. Until a load had timed a prompt on both, it compared only how fast each writes an
+  answer. On a 12 GB phone that chose a GPU the plan itself had measured 11 to 27 times slower on prompts:
+  the first answers started after 40 to 54 seconds, and on a 733-token prompt the GPU was lost.
+  The plan now counts the prompts a request brings from the first load, at the rates it already measures
+  for this model. A GPU as fast on prompts as what reads them otherwise is weighed as before.
+- **A GPU that stops answering no longer crashes the engine.** Closing the session after such a turn waited
+  for the lost device inside llama.cpp, and the error raised there ended the process on the spot. The
+  engine now asks first and leaves what cannot be closed. The server answers the request with its error,
+  then ends in order (exit code 3) to be started again by the app or the service, since the GPU and the
+  memory held on it come back only with a new process. On iOS, where the engine runs inside the app, it
+  stays up with no model loaded.
+- **A long prompt no longer runs a small card out of memory.** The device expert cache was sized without the memory
+  the backend takes for itself while it computes a wide pass, and on a 12 GB card with the model's own MTP head on
+  the first long prompt ended the engine. The device probe now measures it on the model's own matrices, and the plan
+  leaves it free from the first load on.
+- **A lost Vulkan device still narrows the next plan.** The new Vulkan backend returns an error where it threw, which
+  the record of a failed width (#775) did not see. The error is now recorded too, on any backend, where the device
+  is really lost: a graph that failed because the memory was taken for a moment narrows nothing. The width kept is the
+  prompt's widest pass, since a loss shows on a later graph than the one that caused it, and a prompt of a few tokens
+  keeps none. Routing read back from a device that failed ends the turn instead of the process; a device lost during its
+  answer check is no longer kept as one that computes wrong answers; and one lost while it is probed is a failed probe.
+- **On Windows an error a device throws ends the turn, not the program.** The build told the compiler that llama.cpp's C
+  functions never throw, so it could leave out the code that catches what a backend throws through them.
+- **A saved reasoning level the model does not have no longer fails every turn.** More templates name the levels they take
+  (gpt-oss among them) and refuse the others. A level saved in the settings is left out for such a model, with a line in
+  the log, also where only the template says no; a level the request itself asks is refused as before, with the levels the model takes.
+- **The plan counts all of what an MTP head reads on models with several residual streams** (Qwen 4, DeepSeek V4). It
+  priced those rows at the model's width, a fraction of what llama.cpp allocates for them, so a card could be planned
+  too full.
+- **`tool_choice: "none"` keeps the cached conversation.** llama.cpp now adds a sentence about it to the last user message,
+  which would have made the next turn compute the conversation again from there. It is turned off.
+- **A refused pin copies the whole dense set** (#949). When the system would not pin one of the dense
+  weights, those already pinned stayed so and the rest became ordinary memory; a 12 GB phone stopped
+  loading there. Now every pinned buffer is given back and the whole set is read again as ordinary memory,
+  the "copied into memory" setting that loads on that phone. The run's metadata and the command line's
+  report say `anon` for such a load, where they used to say `pinned`. The load takes longer by one more read
+  of the dense set.
+- **Local plain chat keeps answering when a conversation fills the context** (#797). A notice says
+  how many older messages the model can no longer see; the transcript is kept. The system
+  prompt and latest turn stay, and loading a larger context tries the full transcript again.
+  Coding clients still receive their usual context error. By @GotinhaAzul (#955).
 
 ## [0.59.0] - 2026-12-20
 

@@ -58,6 +58,7 @@ struct ChatOutcome {
     std::string code;  // for a client: run_error_name() of the engine's kind, or an error_code
     RunResult result;
     int n_predict = 0; // the budget the turn ran with, for the protocol's stop-or-length answer
+    int n_ctx = 0;     // the actual serving session's capacity, for the built-in chat's saved window
 };
 
 struct DecideOutcome {

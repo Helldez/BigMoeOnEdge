@@ -235,6 +235,24 @@ struct ComputeDevice {
     double wide_matmul_gibs = 0.0;
     Tri wide_identity_ok = Tri::Unknown;
 
+    // The memory a pass takes on this device beyond every buffer a context accounts for: what the
+    // backend allocates for itself while it computes (the input converted to the weights' format, the
+    // rows sorted by expert), grows to the widest pass it has run, and keeps. It is asked for in the
+    // middle of a graph, where llama.cpp has no failure to return: a device without the room ends the
+    // process. Read as the device's free memory lost to the model's own matmuls `pass_work_width`
+    // tokens wide, and at half of it (the probe allocates nothing else meanwhile). Zero where it was
+    // not measured, and on a device that shares the host's memory, where the host's ledger holds it.
+    uint64_t pass_work_bytes = 0, pass_work_half_bytes = 0;
+    uint32_t pass_work_width = 0;
+    // The same for a pass `width` tokens wide: between the two widths measured on their line, past
+    // the widest along it, and under the narrower the narrower's, which only overstates it.
+    uint64_t pass_work_at(uint32_t width) const {
+        const uint32_t half = pass_work_width / 2;
+        if (half == 0 || width <= half || pass_work_bytes <= pass_work_half_bytes) return pass_work_half_bytes;
+        return pass_work_half_bytes + (uint64_t) ((double) (pass_work_bytes - pass_work_half_bytes) *
+                                                  (double) (width - half) / (double) (pass_work_width - half));
+    }
+
     // Whether this device reproduced the CPU's result on the probe graph. A device that computes
     // something else is excluded on CORRECTNESS, before speed is considered at all — and the
     // exclusion has to be a probe rather than a promise, since nothing in a backend's advertised

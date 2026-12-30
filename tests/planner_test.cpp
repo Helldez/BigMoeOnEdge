@@ -399,6 +399,18 @@ int main() {
         check(prompt_rate_answers({1, 1, 44.0}, 80.0) && !prompt_rate_answers({1, 1, 44.0}, 2857.0) &&
                   prompt_rate_answers({1, 1, 0.0}, 2857.0) && prompt_rate_answers({1, 1, 44.0}, 0.0),
               "request: a prompt rate answers within a doubling of the request's length, or where either is unknown");
+        // The challenger's prompt, priced from what the probe measured, where no two timed prompts are weighed.
+        const auto near_to = [](double a, double b) { return std::fabs(a - b) < 1e-9; };
+        check(near_to(prompt_lag_seconds(2.0, 40.0, 2.0), 0.95) && prompt_lag_seconds(2.0, 40.0, 80.0) == 0.0 &&
+                  prompt_lag_seconds(2.0, 0.0, 2.0) == 0.0 && prompt_lag_seconds(2.0, 40.0, 0.0) == 0.0,
+              "prompt lag: the difference where the challenger is slower, nothing where it is not or is unmeasured");
+        const RequestCosts lagged = add_prompt_lag(request_costs({10.0, 0.0}, {20.0, 0.0}, 10.0), 0.5, 10.0);
+        check(near_to(lagged.in_force_s, 0.1) && near_to(lagged.challenger_s, 5.05) &&
+                  near_to(lagged.prompt_lag_s, 5.0),
+              "prompt lag: it is the challenger's alone, for the prompt tokens a decoded token brings");
+        const RequestCosts both_timed = request_costs({10.0, 100.0}, {20.0, 100.0}, 10.0);
+        check(both_timed.prompts && add_prompt_lag(both_timed, 0.5, 10.0).challenger_s == both_timed.challenger_s,
+              "prompt lag: two timed prompts are weighed as timed");
         check(request_costs({0.0, 3208.0, 4612.0}, head, agent).in_force_s == 0.0,
               "request: a side without a decode rate costs nothing to weigh");
         const SideWeighing legacy = weigh_sides({83.0, 3208.0}, {107.0, 1390.0}, agent, 0.10);
@@ -3076,6 +3088,9 @@ int main() {
         src.private_memory_total = 1ull << 30;
         src.private_memory_free = 768ull << 20;
         src.buffer_max_bytes = 512ull << 20;
+        src.pass_work_bytes = 300ull << 20;
+        src.pass_work_half_bytes = 100ull << 20;
+        src.pass_work_width = 8192;
         ComputeDevice dst;
         dst.name = "accel";
         const std::string line = device_facts_to_text(src);
@@ -3087,7 +3102,9 @@ int main() {
                   dst.graph_splits == 96 && dst.wide_matmul_gibs == 1502.25 && dst.wide_identity_ok == Tri::Yes &&
                   dst.buffers_locked == Tri::Yes && dst.upload_gibs == 24.25 && dst.upload_host_buffer_gibs == 25.5 &&
                   dst.expert_gibs == 12.5 && dst.dense_gibs == 33.25 && dst.private_memory_total == (1ull << 30) &&
-                  dst.private_memory_free == (768ull << 20) && dst.buffer_max_bytes == (512ull << 20),
+                  dst.private_memory_free == (768ull << 20) && dst.buffer_max_bytes == (512ull << 20) &&
+                  dst.pass_work_bytes == (300ull << 20) && dst.pass_work_half_bytes == (100ull << 20) &&
+                  dst.pass_work_width == 8192,
               "isolated: and every one of them is what was sent");
         // A line cut short - a child that died while printing - is applied not at all.
         ComputeDevice untouched;
@@ -3096,7 +3113,7 @@ int main() {
                   untouched.memory_bandwidth_gibs == 7.0,
               "isolated: half a line changes nothing");
         std::string old_line = line;
-        old_line.replace(old_line.find("v=6"), 3, "v=5");
+        old_line.replace(old_line.find("v=7"), 3, "v=6");
         check(!device_facts_from_text(old_line, untouched), "isolated: a line of another version is not applied");
         check(!device_facts_from_text("", untouched) && !device_facts_from_text("garbage in the stream", untouched),
               "isolated: nor does noise");
@@ -4709,9 +4726,10 @@ int main() {
                   "draft home, the fitter's side with no room: layers' experts move to the host to make it",
                   hd ? hd->reason : "no decision");
 
-            // A draft the fitter could not measure (a DFlash drafter needs the target's context to be
-            // measured): nothing of it is in the placement, so the plan charges it whole from its file and
-            // header, and moves more experts for it than for the weights and KV alone.
+            // A draft the fitter could not measure: nothing of it is in the placement, so the plan charges it
+            // whole from its file and header, its compute too, which the placement of a measured one holds. The rows of
+            // its layers' input the target keeps for it are allocated after both contexts, so no measurement holds them
+            // and both are charged them.
             {
                 ModelProfile read = drafted;
                 read.drafter.target_layers = 5;
@@ -4732,9 +4750,15 @@ int main() {
                                       4ull * 5 * 2048 * (uint64_t) cfg.n_ctx;
                 const Decision * dw = find(whole, "drafter-on-devices");
                 check(whole.config.spec.drafter_on_devices && part.config.spec.drafter_on_devices &&
-                          whole.config.buft_overrides.size() > part.config.buft_overrides.size() && dw &&
+                          whole.config.buft_overrides.size() >= part.config.buft_overrides.size() && dw &&
                           dw->reason.find(std::to_string(want >> 20) + " MiB of room") != std::string::npos,
-                      "draft home, a draft the fitter could not measure: charged whole from its file, more moved",
+                      "draft home, a draft the fitter could not measure: charged whole from its file",
+                      dw ? dw->reason : "no decision");
+                const uint64_t want_part = read.draft_file_bytes + seen.device_context_bytes / model.n_layer +
+                                           4ull * 5 * 2048 * (uint64_t) cfg.n_ctx;
+                dw = find(part, "drafter-on-devices");
+                check(dw && dw->reason.find(std::to_string(want_part >> 20) + " MiB of room") != std::string::npos,
+                      "draft home, a measured draft: charged the target's rows it reads beside its weights and KV",
                       dw ? dw->reason : "no decision");
             }
 
@@ -6480,6 +6504,53 @@ int main() {
             check(on_cache(short_prompts), "shared cache, short prompts here: the cache's decode decides",
                   find(short_prompts, "device-cache-mb") ? find(short_prompts, "device-cache-mb")->reason : "");
         }
+        // No load timed both prompts, and the probe says the device computes one far slower than the cores:
+        // the faster decode does not carry a request there. A probe can only rule a side out, so a device
+        // whose prompt is as fast or faster, or was not probed, is weighed as before.
+        {
+            const auto cache_of = [&](const HardwareProfile & h, const ModelProfile & m, const PlanRequest & r) {
+                return plan_run(long_ctx, h, m, pl, r, PlannerPolicy::defaults());
+            };
+            const auto why = [&](const Plan & p) {
+                const Decision * d = find(p, "device-cache-mb");
+                return d ? d->reason : std::string("no decision");
+            };
+            const auto on_cache = [](const Plan & p) {
+                return p.config.moe.device_cache_mb > 0 && !p.config.moe.enabled;
+            };
+            const std::string lags = "computes a prompt-wide layer at";
+            for (const bool timed : {false, true}) {
+                const std::string at = timed ? "decodes timed" : "decodes priced";
+                ModelProfile m = model;
+                if (timed) {
+                    m.knobs.device_cache_tps = 24.0;
+                    m.knobs.no_device_cache_tps = 10.0;
+                }
+                HardwareProfile h = uma;
+                h.host_wide_matmul_gibs = 40.0;
+                h.devices[1].wide_matmul_gibs = 1.5;
+                const Plan slow = cache_of(h, m, PlanRequest{});
+                check(!on_cache(slow) && why(slow).find(lags) != std::string::npos,
+                      "shared cache, " + at + ", prompts far slower on the device: the stream serves", why(slow));
+                h.devices[1].wide_matmul_gibs = 40.0;
+                const Plan even = cache_of(h, m, PlanRequest{});
+                check(on_cache(even) && why(even).find(lags) == std::string::npos,
+                      "shared cache, " + at + ", prompts as fast on the device: the decode decides", why(even));
+                h.devices[1].wide_matmul_gibs = 0.0;
+                check(on_cache(cache_of(h, m, PlanRequest{})),
+                      "shared cache, " + at + ", the device's prompt not probed: the decode decides");
+            }
+            // The device asked for by hand is not weighed, slow prompt or not.
+            HardwareProfile h = uma;
+            h.host_wide_matmul_gibs = 40.0;
+            h.devices[1].wide_matmul_gibs = 1.5;
+            RunConfig typed = long_ctx;
+            typed.moe.device_cache_mb = 512;
+            PlanRequest sized;
+            sized.pinned = {"device-cache-mb"};
+            check(plan_run(typed, h, model, pl, sized, PlannerPolicy::defaults()).config.moe.device_cache_mb == 512,
+                  "shared cache, size typed on a device slow on prompts: it stands");
+        }
     }
 
     // ── a draft where the plan serves from a device expert cache ──
@@ -6836,6 +6907,21 @@ int main() {
               "draft on a card, armed by the plan: the cache shrinks by the draft's bytes",
               std::to_string(armed.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole) + ", charge " +
                   std::to_string(charge >> 20) + " MiB");
+        // The rows of the target's hidden states the head reads are as wide as llama.cpp says: a model with
+        // several residual streams hands its head all of them.
+        {
+            ModelProfile rows = block;
+            rows.n_embd = 2048;
+            Placement streams = busy;
+            streams.head_row_width = 4 * rows.n_embd;
+            const Plan one = plan_run(base_cfg(), card, rows, busy, keep, PlannerPolicy::defaults());
+            const Plan four = plan_run(base_cfg(), card, rows, streams, keep, PlannerPolicy::defaults());
+            const uint64_t row_bytes = 4ull * rows.n_embd * (uint64_t) (one.config.n_ctx + 1);
+            check(one.config.spec.is_mtp() && four.config.spec.is_mtp() && near(shrunk_by(one), charge + row_bytes) &&
+                      near(shrunk_by(four), charge + 4 * row_bytes),
+                  "draft on a card: the head's rows are charged at the width llama.cpp gives them",
+                  std::to_string(shrunk_by(one) >> 20) + " and " + std::to_string(shrunk_by(four) >> 20) + " MiB");
+        }
         // The draft decided off on its measurements keeps the whole cache.
         {
             ModelProfile timed = block;
@@ -6920,6 +7006,31 @@ int main() {
                       std::to_string(q.config.moe.device_cache_headroom_mb));
             const Plan none = plan_run(base_cfg(), card, no_head, busy, keep, PlannerPolicy::defaults());
             check(none.config.moe.device_cache_headroom_mb == 0, "device cache: nothing measured, no headroom");
+            // What a pass takes there while it is computed is left free beside it, at the width of the
+            // graph, from the first load on.
+            HardwareProfile working = card;
+            for (ComputeDevice & d : working.devices)
+                if (!d.is_cpu) {
+                    d.pass_work_width = 2 * PlannerPolicy::defaults().ubatch_max_device; // the graph is the half
+                    d.pass_work_half_bytes = 500ull << 20;
+                    d.pass_work_bytes = 900ull << 20;
+                }
+            const Plan first = plan_run(base_cfg(), working, no_head, busy, keep, PlannerPolicy::defaults());
+            const Plan both = plan_run(base_cfg(), working, kept, busy, keep, PlannerPolicy::defaults());
+            check(
+                first.config.moe.device_cache_mb == whole - 500 && first.config.moe.device_cache_headroom_mb == 0 &&
+                    both.config.moe.device_cache_mb == whole - 800 && both.config.moe.device_cache_headroom_mb == 300,
+                "device cache: what a pass takes on the device is left free on the first load, beside what a load kept",
+                std::to_string(first.config.moe.device_cache_mb) + " and " +
+                    std::to_string(both.config.moe.device_cache_mb) + " MiB of " + std::to_string(whole));
+            ComputeDevice line;
+            check(line.pass_work_at(8192) == 0, "pass work: 0 where it was not measured");
+            line.pass_work_width = 8192;
+            line.pass_work_half_bytes = 100;
+            line.pass_work_bytes = 300;
+            check(line.pass_work_at(512) == 100 && line.pass_work_at(4096) == 100 && line.pass_work_at(6144) == 200 &&
+                      line.pass_work_at(8192) == 300 && line.pass_work_at(12288) == 500,
+                  "pass work: on the line of the two widths measured, never under the narrower's");
         }
         // A device that failed under the graph on an earlier load (MeasuredKnobs::device_failed_width): the next
         // plan hands it half that width, and says why; a width typed by hand stands, and nothing changes where

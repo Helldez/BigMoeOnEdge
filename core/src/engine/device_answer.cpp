@@ -1,5 +1,6 @@
 #include "device_answer.h"
 
+#include "context_close.h"
 #include "knob_trial.h"
 #include "prefill_support.h"
 #include "../util/clock.h"
@@ -235,7 +236,7 @@ AnswerReference held_answer_reference(std::function<llama_model *()> load_model,
     AnswerReference ref;
     ref.open = [h, on_context, type_k, type_v, n_threads, n_threads_batch](int n_ctx, int width) -> llama_context * {
         if (h->ctx && (int) llama_n_ctx(h->ctx) >= n_ctx && (int) llama_n_ubatch(h->ctx) >= width) return h->ctx;
-        if (h->ctx) llama_free(h->ctx);
+        close_contexts({h->ctx});
         h->ctx = nullptr;
         if (!h->model) h->model = h->load ? h->load() : nullptr;
         if (!h->model) return nullptr;
@@ -254,7 +255,7 @@ AnswerReference held_answer_reference(std::function<llama_model *()> load_model,
         return h->ctx;
     };
     ref.close = [h] {
-        if (h->ctx) llama_free(h->ctx);
+        close_contexts({h->ctx});
         if (h->model) llama_model_free(h->model);
         h->ctx = nullptr;
         h->model = nullptr;
@@ -327,6 +328,13 @@ DeviceAnswer check_device_answer(llama_context * placed, AnswerReference & ref, 
     }
     // dt:open.answer.verdict
     a.verdict = a.agreement.matches() ? DeviceAnswer::Verdict::Confirmed : DeviceAnswer::Verdict::Differs;
+    // A device lost on the last piece leaves rows nobody computed, and its next graph is what fails: a word
+    // kept against a device is about its answers, not about one it was lost under.
+    // dt:open.answer.lost
+    if (a.verdict == DeviceAnswer::Verdict::Differs && !decode_probe(placed, probe, widths, n_vocab, dev_rows)) {
+        a.verdict = DeviceAnswer::Verdict::Unchecked;
+        a.unchecked = "the device failed while the sequence was decoded on it";
+    }
     // Timed once the answers matched, while the reference is still open: a device that does not
     // compute the model is not a side, and its speed is nobody's question. The cores first, so the
     // device's turn is the one nearer the moment the session starts serving from it.

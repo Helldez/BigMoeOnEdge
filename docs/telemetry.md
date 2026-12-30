@@ -289,7 +289,8 @@ know.
 
 Values are the **resolved** configuration, not what was typed — `cache_mb` is what the streamer
 settled on, which under `--cache-mb auto` is a number no flag mentioned, and `n_expert_used` is the
-effective top-k after any override. `dense_weights=pinned` was written `ahwb` in earlier releases; a
+effective top-k after any override, and `dense_weights` is `anon` where a pin was asked for and the
+system refused it. `dense_weights=pinned` was written `ahwb` in earlier releases; a
 parser that compares runs across that release reads both as the same mode. Fields to read carefully:
 
 - `engine` is the version that produced the rows (`bmoe-cli --version`), so a committed file still

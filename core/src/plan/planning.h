@@ -296,6 +296,9 @@ std::string weighed_words(const RequestCosts & c,
                           double in_force_prompt,
                           const char * challenger,
                           double challenger_prompt);
+double prompt_rate(const HardwareProfile & hw, const RunConfig & c);
+std::string prompt_lag_words(
+    const RequestCosts & c, const RequestMix & mix, const std::string & device, double device_gibs, double other_gibs);
 bool lost(int failed_opens);
 SideCost side_at(double tokens_per_second, int failed_opens);
 

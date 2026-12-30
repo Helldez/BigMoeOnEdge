@@ -5,6 +5,8 @@
 #include "server.h"
 
 #include <csignal>
+#include <cstdio>
+#include <cstdlib>
 
 namespace {
 
@@ -26,5 +28,12 @@ int main(int argc, char ** argv) {
     std::signal(SIGTERM, on_stop_signal);
     std::signal(SIGINT, on_stop_signal);
 #endif
-    return bmoe::server::run(argc, argv);
+    const int rc = bmoe::server::run(argc, argv);
+    // Everything of the server's is closed by now. What is left is the lost device's driver, whose own
+    // teardown at exit may wait for the device as the session's did: the process ends without it.
+    if (rc == bmoe::server::k_exit_backend_lost) {
+        std::fflush(nullptr);
+        std::_Exit(rc);
+    }
+    return rc;
 }

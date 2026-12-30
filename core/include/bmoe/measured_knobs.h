@@ -353,6 +353,13 @@ struct MeasuredKnobs {
     // requests a width trial has seen count too, so the usage it weighs the two widths by is kept as it
     // grows rather than as the first request left it; so do the requests of the mix.
     int verdicts() const;
+
+    // Keep `pass`, the widest pass of a prompt a device failed under in graphs `graph_width` wide, as
+    // device_failed_width where it is the narrowest so far. True where it was one that can be laid to the
+    // width: as wide as the narrowest graph a plan chooses (PlannerPolicy::ubatch_min), or as this run's own.
+    // A device lost under a prompt of twenty tokens was not lost for their number, and half of twenty would
+    // slow every later prompt.
+    bool keep_failed_width(int pass, int graph_width);
 };
 
 // The hardware facts a stored measurement is valid for, as 16 hex digits: the core count and

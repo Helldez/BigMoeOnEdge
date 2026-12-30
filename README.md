@@ -23,6 +23,15 @@ them. It runs on the hardware you already have, from a phone to a datacenter GPU
 integrated GPU, an NPU, or one or more graphics cards from any vendor, on Android, iOS, macOS, Windows
 and Linux. It is built on llama.cpp.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/how-it-works-dark.gif">
+    <img src="docs/assets/screens/how-it-works-light.gif" width="800" alt="A silent drawing in four scenes. A 36 GB model and 16 GB of memory: the experts used most stay in memory, the rest is read from the drive. The plan for a 16 GB laptop: storage, memory, GPU for the prompt, CPU for the answer, 20 tokens a second. The same plan on a phone, a PC with a card and several cards. Any MoE model, any quantization, on Android, iPhone, Mac, Windows and Linux.">
+  </picture>
+</p>
+
+<p align="center">▶ <a href="https://helldez.github.io/BigMoeOnEdge/#video">Watch the full video, with a voice</a> (2:50)</p>
+
 <table align="center">
 <tr>
 <td align="center" width="25%" valign="middle">

@@ -114,6 +114,7 @@ if(BMOE_HAVE_LLAMA)
         src/engine/turn_decode.cpp
         src/engine/turn_prompt.cpp
         src/engine/context_checkpoints.cpp
+        src/engine/context_close.cpp
         src/engine/draft_driver.cpp
         src/engine/prompt_stream.cpp
         src/engine/media_input.cpp

@@ -115,6 +115,10 @@ class ServerProcess(private val ctx: Context) {
             } catch (_: Throwable) {
                 // the stream closes with the process
             }
+            // How it ended goes in the log a report carries: 128 + the signal for a process that was
+            // killed or crashed, which the engine cannot write itself.
+            val code = runCatching { p.waitFor() }.getOrNull()
+            log?.line("app: the engine process ended (exit ${code ?: "unknown"})")
             log?.close()
         }
         // The port, once the server has bound it: before its slow start-up (the compute backends),

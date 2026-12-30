@@ -239,6 +239,26 @@ bool call_arguments(const std::string & text, json & args, std::string & why) {
     }
 }
 
+// What a turn with Thinking off tells the person when the model reasons anyway (ThinkingFallback). The
+// level and the template's part in it are in the summary, for whoever reads the API.
+std::string thinking_notice(const ThinkingFallback & f) {
+    const std::string always = "This model always thinks before it answers. ";
+    if (!f.budget_applied) return always + "Turning Thinking off has no effect on it.";
+    if (f.budget_tokens == 0)
+        return always +
+               "With Thinking off that part is cut short: answers come sooner, but hard questions may go worse.";
+    return always + "With Thinking off it stops after " + std::to_string(f.budget_tokens) + " tokens of thinking.";
+}
+
+// Whether the conversation already says `text`: a notice about the model is told once, and again only
+// when what it says changes.
+bool has_notice(const json & conv, const std::string & text) {
+    const auto items = conv.find("items");
+    return items != conv.end() && std::any_of(items->begin(), items->end(), [&](const json & it) {
+               return it.value("kind", "") == "notice" && it.value("text", "") == text;
+           });
+}
+
 } // namespace
 
 Agent::Agent(AgentDeps deps) : d_(std::move(deps)) {
@@ -472,27 +492,55 @@ std::vector<ChatTool> Agent::tools_for(const json & conv, bool remote, std::map<
     return out;
 }
 
+static bool local_plain_chat(const json & conv) {
+    // dt:srv.chat.window
+    return !conversation_reaches(conv) && conv.value("task", json(nullptr)).is_null();
+}
+
 RunConfig Agent::settings() const {
     return d_.config ? d_.config() : RunConfig{};
 }
 
-ChatRequest Agent::build_request(const json & conv, const std::string & system, bool remote, bool think) const {
-    ChatRequest req;
+// Construct the history for the session actually serving this turn, after it has left the queue.
+static std::vector<ChatMessage>
+conversation_messages(const json & conv, const std::string & system, int n_ctx, std::vector<std::string> * user_ids) {
+    std::vector<ChatMessage> messages;
     const bool provider_route = conv.value("route", "local") != "local";
-    if (!system.empty()) req.messages.push_back({"system", system});
+    if (!system.empty()) messages.push_back({"system", system});
     const json & items = conv["items"];
+    auto first = items.begin();
+    if (user_ids) {
+        for (auto it = items.rbegin(); it != items.rend(); ++it) {
+            if (it->value("kind", "") != "notice") continue;
+            const std::string id = it->value("context_start", "");
+            if (id.empty()) continue;
+            // The newest committed boundary belongs to the window in which it was measured. A
+            // larger session (or a legacy notice without the size) gets to try the whole chat.
+            const auto size = it->find("context_size");
+            // dt:srv.chat.window-size
+            if (n_ctx <= 0 || size == it->end() || !size->is_number_integer() || *size < n_ctx) break;
+            const auto user = std::find_if(items.begin(), it.base(), [&](const json & item) {
+                return item.value("kind", "") == "user" && item.value("id", "") == id;
+            });
+            if (user != it.base()) first = user;
+            break;
+        }
+    }
     // What each call got back, by its id.
     std::map<std::string, std::string> answers;
-    for (const json & it : items) {
+    for (auto i = first; i != items.end(); ++i) {
+        const json & it = *i;
         const std::string call = it.value("call_id", "");
         if (call.empty()) continue;
         std::string r = it.value("result", "");
         if (it.value("shortened", false)) r = cap_text(r, k_shortened_result_bytes);
         answers[call] = r;
     }
-    for (const json & it : items) {
+    for (auto i = first; i != items.end(); ++i) {
+        const json & it = *i;
         const std::string kind = it.value("kind", "");
         if (kind == "user") {
+            if (user_ids) user_ids->push_back(it.value("id", ""));
             ChatMessage m{"user", it.value("text", "")};
             // The images the person attached, placed after the text; one the store holds that no
             // longer decodes is skipped rather than failing the whole conversation. A provider
@@ -506,7 +554,7 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                         m.images.push_back(std::move(img));
                     }
                 }
-            req.messages.push_back(std::move(m));
+            messages.push_back(std::move(m));
         } else if (kind == "assistant") {
             ChatMessage m{"assistant", it.value("text", "")};
             if (it.contains("tool_calls") && it["tool_calls"].is_array())
@@ -521,7 +569,7 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                         {c.value("id", ""), c.value("name", ""), object && !text.empty() ? text : "{}"});
                 }
             if (m.content.empty() && m.tool_calls.empty()) continue;
-            req.messages.push_back(m);
+            messages.push_back(m);
             // Every call is answered, in the order it was made; one the run never reached (a stop)
             // says so, since a template may refuse a call with no answer.
             for (const ChatToolCall & c : m.tool_calls) {
@@ -530,9 +578,23 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                 t.content = a == answers.end() ? "Not run: the run was stopped before this call." : a->second;
                 t.tool_call_id = c.id;
                 t.name = c.name;
-                req.messages.push_back(t);
+                messages.push_back(t);
             }
         }
+    }
+    return messages;
+}
+
+ChatRequest Agent::build_request(
+    const json & conv, const std::string & system, bool remote, bool think, std::vector<std::string> & user_ids) const {
+    ChatRequest req;
+    if (local_plain_chat(conv)) {
+        // These references belong to the calling round, which waits for local_chat to finish.
+        req.local_history = [&conv, &system, &user_ids](int n_ctx) {
+            return conversation_messages(conv, system, n_ctx, &user_ids);
+        };
+    } else {
+        req.messages = conversation_messages(conv, system, 0, nullptr);
     }
     req.tools = tools_for(conv, remote);
     const RunConfig cfg = settings();
@@ -541,6 +603,7 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
     // The person's reasoning settings, as for every other round: the level goes to the template and
     // the budget bounds each round's reasoning.
     req.reasoning_effort = cfg.reasoning_effort;
+    req.effort_from_settings = true;
     req.reasoning_budget = cfg.reasoning_budget;
     return req;
 }
@@ -959,6 +1022,14 @@ bool Agent::retry_failed_round(
         return false;
     }
     if (out.code == "context_full") {
+        json conv;
+        if (d_.store->conversation(conv_id, conv) && local_plain_chat(conv)) {
+            notice(conv_id, "error",
+                   "The latest turn and system prompt do not fit the model's context. "
+                   "Shorten the message or system prompt, or load a larger context.");
+            run.failed = true;
+            return false;
+        }
         // The oldest long tool result is cut to a few lines, for good: the next request is
         // the same prefix again from there on, so the engine still reuses what it can.
         bool cut = false;
@@ -1051,6 +1122,30 @@ bool Agent::settle_calls(Run & run, const std::string & conv_id, Round & round, 
     return true;
 }
 
+bool Agent::keep_going(Run & run, const std::string & conv_id, int rounds) {
+    const std::string done = std::to_string(rounds) + " rounds of tool calls on this message";
+    // A scheduled task has nobody to ask: it stops as before, and that is no denial.
+    if (run.auto_deny) {
+        notice(conv_id, "warn", "Stopped after " + done + ". Send another message to let it go on.");
+        return false;
+    }
+    json item{{"id", new_id("i")},
+              {"kind", "tool"},
+              {"tool", k_keep_going_tool},
+              {"title", "It has made " + done + ". Keep going?"},
+              {"args", json::object()},
+              {"state", "waiting"},
+              {"result", ""}};
+    const bool yes = wait_approval(run, conv_id, item);
+    item["state"] = yes ? "done" : "denied";
+    item["result"] = yes ? "Kept going." : "Stopped here.";
+    publish_item(conv_id, item);
+    if (!yes)
+        notice(conv_id, "info",
+               run.stop.load() ? "Stopped." : "Stopped after " + done + ". Send another message to let it go on.");
+    return yes;
+}
+
 std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
     json conv;
     if (!d_.store->conversation(conv_id, conv)) return "";
@@ -1058,7 +1153,6 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
     // when the next request extends it, and the conversation is only ever appended to.
     const std::string system = system_prompt(conv, run.remote);
     bool told_shortened = false;
-    bool told_thinking = false;
     CallGuards guards;
     std::string final_text;
     int rounds = 0;
@@ -1067,14 +1161,15 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
             notice(conv_id, "info", "Stopped.");
             return final_text;
         }
-        if (rounds >= k_max_rounds_per_message) {
-            notice(conv_id, "warn",
-                   "Stopped after " + std::to_string(k_max_rounds_per_message) +
-                       " rounds of tool calls in one message. Send another message to let it go on.");
-            return final_text;
+        // Read each round, so a change in Settings reaches a run that is already going.
+        const int limit = settings().agent_rounds;
+        if (limit != RunConfig::agent_rounds_never_ask && rounds >= limit) {
+            if (!keep_going(run, conv_id, limit)) return final_text;
+            rounds = 0;
         }
         d_.store->conversation(conv_id, conv);
-        const ChatRequest req = build_request(conv, system, run.remote, run.think);
+        std::vector<std::string> user_ids;
+        const ChatRequest req = build_request(conv, system, run.remote, run.think, user_ids);
         Round round;
         ChatOutcome out = stream_round(run, conv_id, conv, req, round);
         if (out.status != 200) {
@@ -1084,18 +1179,28 @@ std::string Agent::run_rounds(Run & run, const std::string & conv_id) {
         ++rounds;
         RunResult & r = out.result;
         append_round(conv_id, round, r);
-        // dt:srv.request.thinking-notice
-        if (const auto & f = r.summary.thinking_fallback; f && !told_thinking && !r.cancelled) {
-            told_thinking = true;
-            std::string text = "This template cannot switch reasoning off. ";
-            if (f->budget_applied)
-                text += "Reasoning is limited to " + std::to_string(f->budget_tokens) + " tokens.";
-            else
-                text += "The reasoning budget could not be applied because the template lacks usable reasoning tags.";
-            if (!f->effort.empty()) text += " Reasoning effort: " + f->effort + ".";
-            notice(conv_id, f->budget_applied ? "info" : "warn", text);
+        const bool stopped = r.cancelled || run.stop.load();
+        if (r.dropped_messages && r.dropped_turns < user_ids.size() && (!stopped || round.shown)) {
+            json n{{"id", new_id("i")},
+                   {"kind", "notice"},
+                   {"level", "info"},
+                   {"dropped_messages", r.dropped_messages},
+                   {"text", "To make room, the model set aside " + std::to_string(r.dropped_messages) +
+                                (r.dropped_messages == 1 ? " older message." : " older messages.") +
+                                " Your chat history is unchanged."}};
+            // A partial answer also deserves a notice, but a stopped turn does not commit a window.
+            if (!stopped) {
+                n["context_start"] = user_ids[r.dropped_turns];
+                n["context_size"] = out.n_ctx;
+            }
+            publish_item(conv_id, n);
         }
-        if (r.cancelled || run.stop.load()) {
+        // dt:srv.request.thinking-notice
+        if (const auto & f = r.summary.thinking_fallback; f && !r.cancelled) {
+            const std::string text = thinking_notice(*f);
+            if (!has_notice(conv, text)) notice(conv_id, f->budget_applied ? "info" : "warn", text);
+        }
+        if (stopped) {
             drop_cards(conv_id, round, 0, "denied", "Not done: the run was stopped.");
             notice(conv_id, "info", "Stopped.");
             return final_text.empty() ? r.generated_text : final_text;

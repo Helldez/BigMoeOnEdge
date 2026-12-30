@@ -2,6 +2,8 @@
 // which runs a turn's steps in order.
 #include "session_turn.h"
 
+#include "../plan/open_device.h"
+
 namespace bmoe {
 
 // ── summary ──
@@ -51,6 +53,7 @@ void Session::Impl::Turn::summarize(IMetricsSink * sink) {
             dec_lookups > 0 ? 100.0 * (double) (st.cache_hits - prev_cache_hits) / (double) dec_lookups : -1.0;
         s.cache_resident_mib = units::to_mib(st.cache_resident_bytes);
         s.cache_budget_mib = units::to_mib(st.cache_budget_bytes);
+        s.dense_weights = dense_weights_mode_name(im.source.dense_weights_mode());
         s.cache_resizes = st.cache_resizes;
         s.cache_evictions = st.evictions;
         s.cache_rereads = st.rereads;
@@ -207,12 +210,8 @@ void Session::Impl::begin_generate(const GenerateRequest & req, IMetricsSink * s
     // continues the conversation, reusing the KV prefix already decoded from earlier turns.
     // dt:req.new-chat
     if (req.clear_kv) {
-        clear_memory(ctx.get());
-        // The draft context tracks the target's positions and must be dropped with it, or the first
-        // draft of the new conversation is conditioned on the previous one.
-        if (ctx_dft) llama_memory_clear(llama_get_memory(ctx_dft.get()), true);
+        clear_chat_memory();
         chat_history.clear();
-        forget_kv_tokens();
         // A new chat resets the sampler RNG, so a fixed seed reproduces the same transcript from a
         // fresh conversation. A continued turn (clear_kv=false) keeps the stream going, matching the
         // KV it decodes against.
@@ -220,12 +219,33 @@ void Session::Impl::begin_generate(const GenerateRequest & req, IMetricsSink * s
     }
 }
 
+// Whether a device this run computes on has stopped computing: the layers' devices, or the prompt's.
+bool Session::Impl::device_lost() const {
+    std::vector<ggml_backend_dev_t> devs = layer_devices;
+    if (prefill) devs.push_back(ggml_backend_dev_by_name(cfg.prefill.device.c_str()));
+    return std::any_of(devs.begin(), devs.end(), [](ggml_backend_dev_t d) { return d && !detail::device_computes(d); });
+}
+
+void Session::Impl::keep_failed_width() {
+    if (cfg.n_gpu_layers == 0 && !prefill && !device_cache_armed) return;
+    // dt:req.backend-failed.width
+    if (!trials.result.keep_failed_width(prompt_widest_pass, (int) llama_n_ubatch(ctx.get()))) return;
+    log_printf(LogLevel::Warn,
+               "a device failed under a %d-token graph: the next plan of this model on this machine "
+               "computes a prompt in narrower graphs",
+               prompt_widest_pass);
+}
+
+void Session::Impl::keep_failed_width_if_lost(int rc) {
+    // dt:req.backend-failed.lost
+    if (rc == decode_backend_failed && device_lost()) keep_failed_width();
+}
+
 RunResult Session::generate(const GenerateRequest & req,
                             const std::function<void(const TokenMetrics &)> & on_token,
                             IMetricsSink * sink) {
     Impl & im = *impl_;
     RunResult res;
-    Impl::Turn turn(im, req, res);
     if (!req.json_schema.empty() && !im.chat_on) {
         res.error_kind = RunError::NeedsChatMode;
         res.error = "a response schema needs a session opened with the chat template on";
@@ -258,8 +278,9 @@ RunResult Session::generate(const GenerateRequest & req,
         ~CancelQuiet() { im.end_cancel_quiet(); }
     } cancel_quiet{im};
 
-    if (!turn.render_prompt()) return res;
-    if (!turn.tokenize_prompt()) return res;
+    std::optional<Impl::Turn> prepared;
+    if (!Impl::Turn::prepare(prepared, im, req, res)) return res;
+    Impl::Turn & turn = *prepared;
     turn.reuse_kv_prefix();
     // Every exit from here on leaves the weights on the host (see PlacementGuard), and a knob trial
     // in progress on its incumbent: the next prefill is not part of the trial.
@@ -268,14 +289,15 @@ RunResult Session::generate(const GenerateRequest & req,
         Impl & im;
         ~TrialPause() { im.pause_trial(); }
     } trial_pause{im};
-    // A compute backend reports a device it lost by throwing from inside llama_decode (ggml's Vulkan
-    // backend does, on a device the driver reset), and nothing between it and here catches. Left to
-    // climb, it ended the request without a result while its caller still counted the turn as running,
-    // and the next request computed on the same lost device (#775). Caught here it is what it is, a
-    // failed decode: the context is in an unknown state, so the turn fails the way a decode that
-    // returned an error fails (RunError::Failed, not recoverable) and the caller closes the session.
+    // A compute backend reports a device it lost in one of two ways: the graph fails and llama_decode
+    // returns an error (ggml's Vulkan backend), or it throws from inside llama_decode, and nothing between
+    // there and here catches. Left to climb, a throw ended the request without a result while its caller
+    // still counted the turn as running, and the next request computed on the same lost device (#775).
+    // Caught here it is what the returned error is, a failed decode: the context is in an unknown state, so
+    // the turn fails (RunError::Failed, not recoverable) and the caller closes the session.
     // dt:req.backend-failed
     im.prompt_pass_width = 0;
+    im.prompt_widest_pass = 0;
     try {
         if (!turn.prefill()) return res; // a failure, or a cancel already rolled back
         if (!turn.decode(on_token, sink)) return res;
@@ -284,20 +306,9 @@ RunResult Session::generate(const GenerateRequest & req,
         res.error_kind = RunError::Failed;
         res.error = std::string("the compute backend failed while computing this turn: ") + e.what();
         log_printf(LogLevel::Error, "%s", res.error.c_str());
-        // Where the throw came from a prompt pass a device computed part of, that pass's width is kept for
-        // the next plan (MeasuredKnobs::device_failed_width), which halves it. Anything else (a decode
-        // step, a host allocation, an encoder) fails the turn and leaves the record alone: the width
-        // the plan narrows is the prompt's, and only a prompt pass can say it was too wide.
-        const int width = im.prompt_pass_width;
-        im.prompt_pass_width = 0;
-        if (width > 1 && (im.cfg.n_gpu_layers != 0 || im.prefill || im.device_cache_armed)) {
-            int & failed = im.trials.result.device_failed_width;
-            failed = failed > 0 ? std::min(failed, width) : width;
-            log_printf(LogLevel::Warn,
-                       "a device failed under a %d-token graph: the next plan of this model on this machine "
-                       "computes a prompt in narrower graphs",
-                       width);
-        }
+        // Thrown from inside a prompt pass. A decode step, a host allocation or an encoder that threw leaves the
+        // record alone: the width the plan narrows is the prompt's.
+        if (im.prompt_pass_width > 0) im.keep_failed_width();
         return res;
     }
     if (!turn.parse_result()) return res;

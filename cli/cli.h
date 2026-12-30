@@ -94,6 +94,7 @@ struct SessionCmd {
     int n_predict = 128;
     bool think = true;
     std::string reasoning_effort;
+    bool effort_from_settings = false; // the line named none (GenerateRequest::effort_from_settings)
     int reasoning_budget = RunConfig::reasoning_budget_unlimited;
     bool clear_kv = true;
     // decide only (bmoe/decide.h)
