@@ -145,6 +145,11 @@ Semantic Versioning.
   prompt and latest turn stay, and loading a larger context tries the full transcript again.
   Coding clients still receive their usual context error. By @GotinhaAzul (#955).
 
+### Known limits
+- **Decode on some integrated GPUs through Vulkan is slower than in 0.59** (#968): 19% on the one measured, an AMD
+  Vega on Windows, from a fused expert kernel of the new llama.cpp. The output is correct. Until upstream fixes it,
+  `GGML_VK_DISABLE_FUSION=1` set before the engine starts avoids it ([docs/backends.md](docs/backends.md)).
+
 ## [0.59.0] - 2026-12-20
 
 ### Added
