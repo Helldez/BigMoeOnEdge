@@ -14,6 +14,7 @@ import io.bigmoeonedge.app.engine.Engine
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.bigmoeonedge.app.engine.RunEntry
 import io.bigmoeonedge.app.engine.Runs
+import io.bigmoeonedge.app.engine.shortValue
 import io.bigmoeonedge.app.text.Words
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -85,7 +86,7 @@ internal fun RecentRuns(onFailure: (String) -> Unit = {}) {
                         (pace?.let { " (${if (it >= 0) "+" else ""}$it%)" } ?: ""),
                     style = FigureStyle, fontSize = 12.sp,
                 )
-                if (r.changed.isNotEmpty()) Text(r.changed.joinToString(", ") { "${it.label}: ${it.valueText}" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (r.changed.isNotEmpty()) Text(r.changed.joinToString(", ") { "${it.label}: ${shortValue(it.valueText)}" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (expanded) {
                     val details = r.effectiveSettings
                     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -102,7 +103,7 @@ internal fun RecentRuns(onFailure: (String) -> Unit = {}) {
                             details.forEach { s ->
                                 val src = if (s.source.isNotEmpty()) " [${Words.t("machine.runs.source.${s.source}")}]" else ""
                                 val def = if (s.defaultText.isNotEmpty()) " (${Words.t("machine.runs.defaultWas", "value" to s.defaultText)})" else ""
-                                Text("${s.label}: ${s.valueText}$def$src", style = FigureStyle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${s.label}: ${shortValue(s.valueText)}$def$src", style = FigureStyle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

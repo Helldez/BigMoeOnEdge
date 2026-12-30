@@ -11,6 +11,7 @@ import io.bigmoeonedge.app.data.summaryFields
 import io.bigmoeonedge.app.engine.ModelInfo
 import io.bigmoeonedge.app.engine.ModelsList
 import io.bigmoeonedge.app.engine.ParamSpec
+import io.bigmoeonedge.app.engine.shortValue
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -139,6 +140,12 @@ class ServerFactsTest {
         } finally {
             csv.delete()
         }
+    }
+
+    @Test
+    fun aLongSettingValueIsCutShort() {
+        assertEquals("x".repeat(120), shortValue("x".repeat(120)))
+        assertEquals("x".repeat(119) + "…", shortValue("x".repeat(121)))
     }
 
     @Test

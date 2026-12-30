@@ -3,7 +3,7 @@
   // changed something, the speed it was expected at against the speed it wrote at, and Load again,
   // which opens the run as it was (its settings and its plan) without measuring anything.
   import { api, errorText, isStopped } from '../../lib/api';
-  import { pace, runSettings } from '../../lib/machine';
+  import { pace, runSettings, shortValue } from '../../lib/machine';
   import { rateText } from '../../lib/plan';
   import type { RunEntry } from '../../lib/types';
   import { server } from '../../stores/server.svelte';
@@ -88,7 +88,7 @@
           </td>
           <td>
             <span class="badge {r.auto ? 'ok' : ''}">{r.auto ? t('machine.runs.auto') : t('machine.runs.manual')}</span>
-            {#each r.changed as c (c.key)}<span class="chip">{c.label}: {c.value_text}</span>{/each}
+            {#each r.changed as c (c.key)}<span class="chip" title={c.value_text}>{c.label}: <span class="c-value">{shortValue(c.value_text)}</span></span>{/each}
           </td>
           <td class="r figure">{r.predicted_tok_s ? rateText(r.predicted_tok_s) : '-'}</td>
           <td class="r figure">
@@ -115,7 +115,7 @@
                     {#each details as s (`${s.source ?? ''}:${s.key}`)}
                       <li>
                         <span class="s-label">{s.label}</span>
-                        <span class="s-value figure">{s.value_text}</span>
+                        <span class="s-value figure" title={s.value_text}>{shortValue(s.value_text)}</span>
                         {#if s.default_text}<span class="muted small">({t('machine.runs.defaultWas', { value: s.default_text })})</span>{/if}
                         {#if s.source}<span class="badge small">{sourceLabel(s.source)}</span>{/if}
                       </li>
@@ -139,15 +139,6 @@
   }
   .act-inline {
     display: none;
-  }
-  @container (max-width: 560px) {
-    .act-col {
-      display: none;
-    }
-    .act-inline {
-      display: block;
-      margin-top: var(--s2);
-    }
   }
   .runs {
     width: 100%;
@@ -226,5 +217,30 @@
   }
   .s-value {
     color: var(--accent-ink);
+  }
+  /* A value may be one long word (a path, a list of tensors): unbroken, it would widen the whole table. */
+  .c-value,
+  .s-value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  @container (max-width: 560px) {
+    .act-col {
+      display: none;
+    }
+    .act-inline {
+      display: block;
+      margin-top: var(--s2);
+    }
+    /* Details lists these too; beside the speeds they would push them off a phone's screen. */
+    .chip {
+      display: none;
+    }
+    .r {
+      white-space: normal;
+    }
+    .row-actions {
+      justify-content: flex-start;
+    }
   }
 </style>

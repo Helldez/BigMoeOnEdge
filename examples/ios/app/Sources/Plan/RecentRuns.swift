@@ -72,7 +72,7 @@ struct RecentRuns: View {
             }
             Text(r.started.formatted(date: .abbreviated, time: .shortened)).font(.ui(12)).foregroundStyle(Palette.muted)
             ForEach(r.changed, id: \.key) { c in
-                Text("\(c.label): \(c.valueText)").font(.figure(12)).foregroundStyle(Palette.muted)
+                Text("\(c.label): \(RunEntry.shortValue(c.valueText))").font(.figure(12)).foregroundStyle(Palette.muted)
             }
             HStack(spacing: Grid.m) {
                 Text("\(Words.t("machine.runs.expected")) \(r.predictedTokS.map { Advisor.rate($0) } ?? "-")")
@@ -110,7 +110,7 @@ struct RecentRuns: View {
                             let s = details[idx]
                             let def = s.defaultText.isEmpty ? "" : " (\(Words.t("machine.runs.defaultWas", ["value": s.defaultText])))"
                             let src = s.source.isEmpty ? "" : " [\(Words.t("machine.runs.source.\(s.source)"))]"
-                            Text("\(s.label): \(s.valueText)\(def)\(src)").font(.figure(12)).foregroundStyle(Palette.muted)
+                            Text("\(s.label): \(RunEntry.shortValue(s.valueText))\(def)\(src)").font(.figure(12)).foregroundStyle(Palette.muted)
                         }
                     }
                 }

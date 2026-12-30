@@ -13,6 +13,7 @@ import {
   modelSpan,
   paramsShort,
   runSettings,
+  shortValue,
   sortAdvisor,
   type AdvisorRow,
 } from './machine';
@@ -177,6 +178,10 @@ describe('advisor', () => {
   });
   it('says parameter counts as people do', () => {
     expect([paramsShort(35e9), paramsShort(4.5e9), paramsShort(6e8), paramsShort(0)]).toEqual(['35B', '4.5B', '600M', '']);
+  });
+  it('cuts a long setting value short, and leaves the others alone', () => {
+    expect([shortValue(''), shortValue('x'.repeat(120))]).toEqual(['', 'x'.repeat(120)]);
+    expect(shortValue('x'.repeat(121))).toBe('x'.repeat(119) + '…');
   });
   it('returns non_default run settings when present and falls back to changed', () => {
     const base = { model: 'm.gguf', started: 1, auto: true, measured_tok_s: 10, tokens: 64, changed: [{ key: 'k', label: 'K', value_text: '1' }] };

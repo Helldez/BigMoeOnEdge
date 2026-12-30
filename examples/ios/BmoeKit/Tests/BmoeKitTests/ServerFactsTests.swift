@@ -258,6 +258,11 @@ final class ServerFactsTests: XCTestCase {
         XCTAssertEqual(FileRole.isoDate(""), "")
     }
 
+    func testALongSettingValueIsCutShort() {
+        XCTAssertEqual(RunEntry.shortValue(String(repeating: "x", count: 120)), String(repeating: "x", count: 120))
+        XCTAssertEqual(RunEntry.shortValue(String(repeating: "x", count: 121)), String(repeating: "x", count: 119) + "…")
+    }
+
     func testRunEntryParsesNonDefaultSettingsAndFallsBackToChanged() throws {
         let runs = RunEntry.parse(try JSON(parsing: #"""
             {"runs":[

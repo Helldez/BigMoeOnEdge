@@ -10,7 +10,8 @@ Semantic Versioning.
 - **A run says what it ran with** (#975). Each of the last runs (Models, Plan) has a Details button on the web,
   Android and iOS UIs: every setting the model opened with that is not the default, beside the default, and who
   chose it (you, the plan, a launch flag, the server's own rules). `GET /api/runs` carries it as `non_default`, with
-  the answer's `cache_hit_pct`, and keeps 24 runs instead of 12.
+  the answer's `cache_hit_pct`, and keeps 24 runs instead of 12. A value past 120 characters is cut short in the
+  list; the web UI shows it whole on hover.
 
 ### Fixed
 - **A draft file named for another model no longer stops a load** (#975). Settings are one set for every model, so

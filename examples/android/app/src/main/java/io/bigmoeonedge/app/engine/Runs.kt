@@ -7,6 +7,9 @@ import org.json.JSONObject
 /** One change a run made to the plan's setup: the setting and its value as a person reads it. */
 data class RunChange(val key: String, val label: String, val valueText: String)
 
+/** A setting's value in a list, as the web UI's `shortValue`: a long one (a plan's tensor placement) cut short. */
+fun shortValue(text: String, max: Int = 120): String = if (text.length > max) text.take(max - 1) + "…" else text
+
 /** One non-default or operator-pinned setting a run used (`GET /api/runs`). */
 data class RunSetting(
     val key: String,

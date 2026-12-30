@@ -35,6 +35,11 @@ public struct RunEntry: Equatable, Sendable, Identifiable {
 
     public var id: String { runID.isEmpty ? "\(started.timeIntervalSince1970)/\(model)" : runID }
 
+    /// A setting's value in a list, as the web UI's `shortValue`: a long one (a plan's tensor placement) cut short.
+    public static func shortValue(_ text: String, max: Int = 120) -> String {
+        text.count > max ? text.prefix(max - 1) + "…" : text
+    }
+
     /// Every setting to show in Details: `non_default` when sent by the server, else `changed` as user-set.
     public var effectiveSettings: [Setting] {
         nonDefault ?? changed.map { Setting(key: $0.key, label: $0.label, valueText: $0.valueText, defaultText: "", source: "user") }

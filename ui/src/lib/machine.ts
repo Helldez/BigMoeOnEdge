@@ -206,6 +206,11 @@ export function runSettings(r: RunEntry): RunSetting[] {
   return r.changed.map((c) => ({ ...c, source: 'user' as const }));
 }
 
+/** A setting's value in a list: a long one (where a plan puts each tensor runs to thousands of characters) cut short. */
+export function shortValue(text: string, max = 120): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 /** The reader's pace the server judged by (`estimate.reading_tok_s`), null where nothing was priced. */
 export function readingPace(rows: readonly AdvisorRow[]): number | null {
   for (const r of rows) {
