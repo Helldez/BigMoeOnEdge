@@ -7,6 +7,14 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
+- **Live decode speed, bandwidth and wait metrics now agree with the answer average under speculative decoding** (#973).
+  When a verify decode confirmed several tokens (`mtp_batch > 1`), the web, Android and iOS UIs divided one token by
+  the batch's `wall_ms` and fed the zeroed carry-along rows (`wall_ms = 0`) into the live EMAs and sparklines (and
+  `scripts/bench-analyze.py` computed per-token percentiles without `mtp_batch`). Live consumers now compute
+  `(1000 * mtp_batch) / wall_ms` on timed rows only, advance web EMAs as ratios of smoothed token/time/byte sums,
+  scale live mobile breakdowns per token, and skip carry-along rows for rates while still updating state fields. The
+  speed under an answer being written on Android is the same ratio: it averaged each pass's rate, which read high
+  when passes confirm different numbers of tokens.
 - **The real-layer device probe matches llama.cpp's routing-index layout.** It built routing indices
   as contiguous `[k, n_tokens]` tensors instead of 2-D views strided by the expert count as
   `ggml_argsort_top_k` produces, which crashed OpenCL on IQ-quantized MoE experts (#972). The cause is

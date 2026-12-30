@@ -4,26 +4,13 @@ import { auth } from '../lib/auth';
 import { loadTarget } from '../lib/schema';
 import type { SseEvent } from '../lib/sse';
 import { isConfig, isDoneSummary, isDownloadEvent, isInfo, isPlanProgress, isTokenEvent } from '../lib/guards';
-import { ema, mibPerSec, pushSample, tokPerSec, wallShare } from '../lib/metrics';
+import { applyTokenMetrics, emptyLiveMetrics, type LiveMetrics } from '../lib/metrics';
+export type { LiveMetrics };
 import type { Config, DoneSummary, DownloadEvent, Info, ParamSpec, Plan, PlanProgress, TokenEvent } from '../lib/types';
 
 const HISTORY = 120;
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 15000;
-
-export interface LiveMetrics {
-  last: TokenEvent | null;
-  tokS: number | null;
-  readMibS: number | null;
-  /** Share of the wall the flash wait took (the term the server chose for the run's mode). */
-  flashWait: number | null;
-  tokHistory: number[];
-  readHistory: number[];
-}
-
-function emptyMetrics(): LiveMetrics {
-  return { last: null, tokS: null, readMibS: null, flashWait: null, tokHistory: [], readHistory: [] };
-}
 
 class ServerStore {
   info = $state<Info | null>(null);
@@ -33,7 +20,7 @@ class ServerStore {
   connected = $state(false);
   /** The stream was open once: a later loss is "unreachable", not a first "connecting". */
   everConnected = $state(false);
-  metrics = $state<LiveMetrics>(emptyMetrics());
+  metrics = $state<LiveMetrics>(emptyLiveMetrics());
   lastDone = $state<DoneSummary | null>(null);
   /** Turns finished since this page opened: each is a measurement the model checks are priced by. */
   turnsDone = $state(0);
@@ -206,7 +193,7 @@ class ServerStore {
 
   /** Clears the live metrics at the start of a generation. */
   resetMetrics(): void {
-    this.metrics = emptyMetrics();
+    this.metrics = emptyLiveMetrics();
   }
 
   setConfig(c: Config): void {
@@ -322,17 +309,7 @@ class ServerStore {
   }
 
   private onToken(t: TokenEvent): void {
-    const m = this.metrics;
-    const tok = tokPerSec(t.wall_ms);
-    const read = mibPerSec(t.read_mib, t.wall_ms);
-    this.metrics = {
-      last: t,
-      tokS: ema(m.tokS, tok),
-      readMibS: ema(m.readMibS, read),
-      flashWait: ema(m.flashWait, wallShare(t.flash_wait_ms ?? 0, t.wall_ms)),
-      tokHistory: pushSample(m.tokHistory, tok, HISTORY),
-      readHistory: pushSample(m.readHistory, read, HISTORY),
-    };
+    this.metrics = applyTokenMetrics(this.metrics, t, HISTORY);
   }
 
   /** Drop a download's last event: its partial files were deleted, so nothing is left to resume. */

@@ -1,6 +1,8 @@
 package io.bigmoeonedge.app
 
 import io.bigmoeonedge.app.chat.TurnFigures
+import io.bigmoeonedge.app.data.Telemetry
+import io.bigmoeonedge.app.data.applyToken
 import io.bigmoeonedge.app.data.formatBytes
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -38,6 +40,17 @@ class ParityTest {
             val parts = c.getJSONArray("parts").let { a -> (0 until a.length()).map { a.getDouble(it) } }
             val pct = c.getJSONArray("pct").let { a -> (0 until a.length()).map { a.getInt(it) } }
             assertEquals("parts $parts", pct, TurnFigures.largestRemainder(parts))
+        }
+    }
+
+    @Test
+    fun tokenRateMatchesSharedParityCases() {
+        val rates = cases.getJSONArray("token_rate")
+        assertTrue(rates.length() > 0)
+        for (i in 0 until rates.length()) {
+            val c = rates.getJSONObject(i)
+            val t = Telemetry().applyToken(c)
+            assertEquals("case $c", c.getDouble("tok_s"), t.tokensPerSecond, 1e-6)
         }
     }
 }

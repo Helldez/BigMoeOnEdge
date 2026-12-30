@@ -313,7 +313,7 @@ async function play(c: Conv) {
     const piece = (a.text ? ' ' : '') + w;
     a.text += piece;
     emit('delta', { conversation: c.id, item: a.id, text: piece });
-    emit('token', { step: 1, steps: 100, wall_ms: 80 + Math.random() * 20, io_ms: 10, compute_ms: 55, mgmt_ms: 2, stall_ms: 8, flash_wait_ms: 12, read_mib: 40, cache_hit_pct: 72, cache_budget_mib: 7300, rss_mib: 9800, mem_available_mib: 4100, majflt: 0, cpu_ms: 400, dense_resident_frac: 1, mtp_batch: 0 });
+    emit('token', { step: 1, steps: 100, wall_ms: 80 + Math.random() * 20, io_ms: 10, compute_ms: 55, mgmt_ms: 2, stall_ms: 8, flash_wait_ms: 12, read_mib: 40, cache_hit_pct: 72, cache_budget_mib: 7300, rss_mib: 9800, mem_available_mib: 4100, majflt: 0, cpu_ms: 400, dense_resident_frac: 1, mtp_batch: 1 });
   }
   upsert(c, { ...a, streaming: false });
   emit('done', { cancelled: false, tokens: words.length * 2, tok_s: 12.4, load_s: 6.2, prefill_s: 0.9, prefill_tps: 140, prefill_read_mib: 300, prefill_dev_tokens: 0, n_prompt: 126, n_past: 900, cache_hit_pct: 72, read_mib: 900, io_s_tok: 0.01, compute_s_tok: 0.055, stall_s_tok: 0.008, flash_wait_s_tok: 0.012, mgmt_s_tok: 0.002, majflt_tok: 0, cpu_s_tok: 0.4, loop_overhead_s_tok: 0.001, cache_resident_mib: 7000, cache_budget_mib: 7300, cache_evictions: 10, cache_rereads: 2, token_demand_mib: 40, mtp_drafted: 0, mtp_accepted: 0, mtp_decodes: 0, drafted_steps: 0, mtp_draft_s_tok: 0, ttft_s: 1.1 });
