@@ -63,7 +63,7 @@ final class ChatProtocolTests: XCTestCase {
     func testTurnMetricsReadsTheSummary() throws {
         var s = try JSON(parsing: #"""
             {"tok_s":3.14159,"tokens":42,"prefill_s":1.26,"prefill_tps":13.6,"n_prompt":17,"n_past":59,"cache_hit_pct":81.4,
-             "mtp_decodes":0,"mtp_drafted":0,"loop_overhead_s_tok":0.0}
+             "mtp_decodes":0,"mtp_drafted":0}
             """#)
         XCTAssertEqual(ChatProtocol.turnMetrics(s, nCtx: 4096, cancelled: false),
                        "decode 3.1 tok/s (42 tok), prefill 13.6 tok/s (17 tok, 1.3 s), ctx 59/4096, cache 81%")

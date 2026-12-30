@@ -14,8 +14,8 @@ namespace bmoe::server {
 struct ServerSeams {
     // Opens what a load installs (hosted_session.h).
     SessionOpener open_session;
-    // Makes an auto load's plan of a config (make_plan).
-    std::function<PlanOutcome(const RunConfig & cfg)> plan;
+    // Makes an auto load's plan of a config from what the server hands the planner (make_plan).
+    std::function<PlanOutcome(const RunConfig & cfg, const PlanInputs & in)> plan;
     // Hears the port the server listens on as soon as it is bound, before any slow start-up work (with
     // --port 0, the one the system chose).
     std::function<void(int port)> bound;

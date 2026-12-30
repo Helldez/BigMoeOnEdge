@@ -82,31 +82,36 @@ PlanOutcome plan_with(const PlanOutcome & plan, const json & values, std::string
 // `scope` says where the machine has devices that could hold layers.
 json estimate_model(const ModelProfile & model, const HardwareProfile & hw);
 
+// Hears each stage of the measurement as it starts: its key (bmoe/auto_plan.h, k_plan_steps), its words
+// for a person, its position and how many there are.
+using PlanStepFn = std::function<void(const std::string & step, const std::string & label, int index, int count)>;
+
+// How a plan is measured and what it may build on. Every pointer is borrowed for the call and may be null.
+struct PlanInputs {
+    // Each compute device beyond the host is first asked in a process of its own (this executable again,
+    // with --probe-device), so a driver that ends the process it is used from marks the device unusable
+    // instead of ending the server; where a second process cannot be started the probes run here.
+    bool isolated_probes = true;
+    std::string data_dir; // handed to that process
+    PlanStepFn on_step;
+    // The model's own recorded routing from an earlier load (bmoe/model_records.h): with it the cache is
+    // priced on the model's hit curve.
+    const RoutingTrace * routing = nullptr;
+    // The knob verdicts kept for the model; with `measure_knobs` the plan arms the first answer to measure
+    // what they do not cover, for the caller to keep.
+    const std::vector<MeasuredKnobs> * knobs = nullptr;
+    bool measure_knobs = false;
+    // Raised by whoever no longer wants the plan.
+    const std::atomic<bool> * stop = nullptr;
+    // Keeps what the storage probe measures. With `reuse_storage` the plan takes what it already holds for
+    // this model's file instead of reading the drive again.
+    StorageMemo * storage = nullptr;
+    bool reuse_storage = false;
+};
+
 // Plan `cfg` (its model must be set) on this machine. `pinned` are the operator's keys, which the
 // planner leaves alone. Probes the machine: a second or two of storage reads and a bandwidth run.
-// With `isolated_probes`, each compute device beyond the host is first asked in a process of its
-// own (this executable again, with --probe-device), so a driver that ends the process it is used
-// from marks the device unusable instead of ending the server; where a second process cannot be
-// started the probes run here. `on_step` (nullable) hears each stage of the measurement as it
-// starts: its key (bmoe/auto_plan.h, k_plan_steps), its words for a person, its position and how
-// many there are.
-using PlanStepFn = std::function<void(const std::string & step, const std::string & label, int index, int count)>;
-// `routing` (nullable) is the model's own recorded routing from an earlier load (bmoe/model_records.h):
-// with it the cache is priced on the model's hit curve. `knobs` (nullable) are the knob verdicts kept
-// for the model; with `measure_knobs` the plan arms the first answer to measure what is not measured
-// yet, for the caller to keep. `storage` (nullable) keeps what the storage probe measures; without
-// `measure_storage` the plan takes what it already holds for this model's file instead of measuring.
-PlanOutcome make_plan(const RunConfig & cfg,
-                      const std::vector<std::string> & pinned,
-                      bool isolated_probes = true,
-                      const PlanStepFn & on_step = nullptr,
-                      const RoutingTrace * routing = nullptr,
-                      const std::vector<MeasuredKnobs> * knobs = nullptr,
-                      bool measure_knobs = false,
-                      const std::atomic<bool> * stop = nullptr,
-                      const std::string & data_dir = {},
-                      StorageMemo * storage = nullptr,
-                      bool measure_storage = true);
+PlanOutcome make_plan(const RunConfig & cfg, const std::vector<std::string> & pinned, const PlanInputs & in);
 
 // The child's side of an isolated probe: probe `device` for `model_path`, print its facts after
 // the marker, and return the process's exit code. 3 when there is no such device or no planner.

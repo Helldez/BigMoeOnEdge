@@ -167,7 +167,7 @@ static double mib(uint64_t bytes) {
 json token_json(const TokenMetrics & m) {
     return json{{"step", m.step},
                 {"steps", m.steps},
-                {"wall_ms", m.wall_ms},
+                {"wall_ms", m.wall_ms + m.mtp_draft_ms},
                 {"io_ms", m.io_ms},
                 {"compute_ms", m.compute_ms},
                 {"mgmt_ms", m.mgmt_ms},
@@ -181,16 +181,19 @@ json token_json(const TokenMetrics & m) {
                 {"majflt", m.majflt},
                 {"cpu_ms", m.cpu_ms},
                 {"dense_resident_frac", m.dense_resident_frac},
-                {"mtp_batch", m.mtp_batch}};
+                {"mtp_batch", m.mtp_batch},
+                {"mtp_draft_ms", m.mtp_draft_ms}};
 }
 
 // The keys are the CLI's BMOE_DONE keys (docs/telemetry.md), so a metrics view reads the two
 // front-ends alike, plus the facts a UI would otherwise derive from the configuration: the flash
-// term that is a share of the wall (flash_wait_*), already chosen for the run's mode.
+// term that is a share of the wall (flash_wait_*), already chosen for the run's mode. The speed is
+// the one a person waits at: `tok_s`, like a token's `wall_ms`, holds the drafting beside the
+// decode, which the CLI states on a line of its own.
 json summary_json(const RunSummary & s, bool cancelled) {
     json result{{"cancelled", cancelled},
                 {"tokens", s.n_generated},
-                {"tok_s", s.tokens_per_second},
+                {"tok_s", s.served_tokens_per_second()},
                 {"load_s", s.load_seconds},
                 {"prefill_s", s.prefill_seconds},
                 {"prefill_tps", s.prefill_seconds > 0 ? s.n_prompt / s.prefill_seconds : 0.0},

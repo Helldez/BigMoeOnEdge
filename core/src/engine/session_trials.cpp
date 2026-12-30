@@ -316,7 +316,7 @@ void Session::Impl::note_request_mix(const RunSummary & sum) {
     // A drafting load's tokens cost the draft's passes too, which the decode's wall clock leaves out
     // (RunSummary::mtp_draft_s_per_token), as the trial's windows do not: read without them, a head that
     // decoded 107 tok/s on a rented pair of 16 GB cards was kept at 153, against 83 without a draft.
-    trials.served_seconds += sum.gen_seconds + sum.mtp_draft_s_per_token * (double) sum.n_generated;
+    trials.served_seconds += sum.served_seconds();
     // The steps the draft-off windows ran without drafting are no part of the drafting side's rate.
     const double served_tokens = trials.served_tokens - trials.settle_tokens - trials.undrafted_tokens;
     const double served_seconds = trials.served_seconds - trials.settle_seconds - trials.undrafted_seconds;

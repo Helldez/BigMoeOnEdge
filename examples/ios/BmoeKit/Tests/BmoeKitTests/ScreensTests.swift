@@ -328,6 +328,27 @@ final class ScreensTests: XCTestCase {
         XCTAssertFalse(SettingsForm.loadTargetChosen(params.filter { !$0.groupReadOnly }, config: set, info: nil))
     }
 
+    func testTheThinkingSwitchIsThereForAModelThatAlwaysThinks() throws {
+        func model(_ ctl: String) throws -> ModelInfo? {
+            ModelInfo(try JSON(parsing: #"{"name":"m.gguf","think_ctl":"\#(ctl)"}"#))
+        }
+        let off = ConfigState(try JSON(parsing: #"{"values":{"think":false},"agent_think":false}"#))
+        let on = ConfigState(try JSON(parsing: #"{"values":{"think":false},"agent_think":true}"#))
+        let older = ConfigState(try JSON(parsing: #"{"values":{"think":true}}"#))
+
+        let plain = ThinkingSwitch(model: try model("template"), config: on)
+        XCTAssertEqual(plain?.startsOn, false)
+        XCTAssertEqual(plain?.alwaysThinks, false)
+        XCTAssertEqual(ThinkingSwitch(model: try model("prefill"), config: nil)?.startsOn, true)
+
+        XCTAssertEqual(ThinkingSwitch(model: try model("none"), config: off)?.startsOn, false)
+        XCTAssertEqual(ThinkingSwitch(model: try model("none"), config: on)?.startsOn, true)
+        XCTAssertEqual(ThinkingSwitch(model: try model("none"), config: on)?.alwaysThinks, true)
+        // Nothing to switch: no model, or a server that does not say it can cut the reasoning short.
+        XCTAssertNil(ThinkingSwitch(model: nil, config: on))
+        XCTAssertNil(ThinkingSwitch(model: try model("none"), config: older))
+    }
+
     func testAFileThatGoesWithTheModelIsReadByItsName() throws {
         let draft = ParamSpec(try JSON(parsing: #"""
             {"key":"draft","type":"text","group":"g","file":true,"choices":[{"value":"/m/a.gguf","label":"a.gguf"}]}

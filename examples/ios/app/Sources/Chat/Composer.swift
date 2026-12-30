@@ -83,10 +83,12 @@ struct Composer: View {
         }
     }
 
-    /// The model can be told to think or not: a model is loaded whose thinking can be switched.
-    private var canThink: Bool { engine.ready && engine.info?.model.map { $0.thinkControl != "none" } == true }
-    /// The setting's value: thinking unless it is off.
-    private var thinkDefault: Bool { engine.config?["think"].bool != false }
+    /// The Thinking switch of the loaded model, nil when there is nothing to switch.
+    private var thinkSwitch: ThinkingSwitch? {
+        engine.ready ? ThinkingSwitch(model: engine.info?.model, config: engine.config) : nil
+    }
+    private var canThink: Bool { thinkSwitch != nil }
+    private var thinkDefault: Bool { thinkSwitch?.startsOn ?? false }
     private var thinking: Bool { think ?? thinkDefault }
 
     /// What goes with the message: Thinking, when the model can, Choose from options, which turns
@@ -98,7 +100,7 @@ struct Composer: View {
                 if canThink {
                     Toggle(isOn: Binding(get: { thinking }, set: { think = $0 })) {
                         Text(Words.t("composer.think"))
-                        Text(Words.t("composer.think.hint"))
+                        Text(thinkSwitch?.alwaysThinks == true ? Words.t("composer.think.budget") : Words.t("composer.think.hint"))
                     }
                 }
                 Toggle(isOn: $choosing) {

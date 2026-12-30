@@ -43,6 +43,7 @@ object Words {
         "composer.send" to "Send",
         "composer.stop" to "Stop",
         "composer.think" to "Thinking",
+        "composer.think.budget" to "This model always thinks before it answers. Off cuts that short: faster, but hard questions may go worse.",
         "composer.think.hint" to "Let the model think before it answers: slower, often better on hard questions.",
         "composer.think.off" to "Thinking off",
         "context.dismiss" to "Dismiss the context warning",

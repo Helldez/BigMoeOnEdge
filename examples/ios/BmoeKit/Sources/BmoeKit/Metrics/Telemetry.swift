@@ -40,7 +40,10 @@ public struct Telemetry: Equatable, Sendable {
     public var mtpDrafted: Int64 = 0
     public var mtpAccepted: Int64 = 0
     public var mtpDecodes: Int64 = 0
-    public var loopOverheadSecondsPerToken = 0.0
+    /// Time spent drafting beside the decode, already inside the server's wall and rate: the last
+    /// pass's, then per token over the run.
+    public var mtpDraftMs = 0.0
+    public var mtpDraftSecondsPerToken = 0.0
 
     public init() {}
 
@@ -49,13 +52,6 @@ public struct Telemetry: Equatable, Sendable {
     /// The rate shown: the last token's while generating, the run's average after.
     public var rate: Double { finished ? avgTokensPerSecond : tokensPerSecond }
     public var mtpAcceptancePct: Double { mtpDrafted > 0 ? 100 * Double(mtpAccepted) / Double(mtpDrafted) : -1 }
-
-    /// The rate the person waits at: decode time plus the gap between decodes, where drafting lives.
-    public var effectiveTokensPerSecond: Double {
-        guard avgTokensPerSecond > 0 else { return -1 }
-        let perToken = 1 / avgTokensPerSecond + loopOverheadSecondsPerToken
-        return perToken > 0 ? 1 / perToken : -1
-    }
 
     public mutating func apply(token o: JSON) {
         step = o["step"].int(or: 0)
@@ -69,6 +65,7 @@ public struct Telemetry: Equatable, Sendable {
             mgmtMs = o["mgmt_ms"].double(or: 0)
             majflt = o["majflt"].double(or: 0)
             cpuMs = o["cpu_ms"].double(or: 0)
+            mtpDraftMs = o["mtp_draft_ms"].double(or: 0)
         }
         let temp = o["cpu_temp_c"].double(or: -1)
         if temp > 0 { cpuTempC = temp }
@@ -91,7 +88,7 @@ public struct Telemetry: Equatable, Sendable {
         mtpDrafted = o["mtp_drafted"].int64(or: 0)
         mtpAccepted = o["mtp_accepted"].int64(or: 0)
         mtpDecodes = o["mtp_decodes"].int64(or: 0)
-        loopOverheadSecondsPerToken = o["loop_overhead_s_tok"].double(or: 0)
+        mtpDraftSecondsPerToken = o["mtp_draft_s_tok"].double(or: 0)
         let tokens = o["tokens"].int(or: 0)
         if tokens > 0 { step = tokens }
         let rereads = o["cache_rereads"].double(or: -1)
@@ -112,7 +109,9 @@ public struct Telemetry: Equatable, Sendable {
         let compute = computeThreads > 0 ? cpu / Double(computeThreads) : 0
         // The busy threads include the read lanes under overlap; the compute threads divide the same
         // numerator down to one compute thread. Two denominators on purpose.
-        let cpuBusy = cpu > 0 && wall > 0 && busyThreads > 0 ? cpu / (wall * Double(busyThreads)) * 100 : -1
+        // The CPU time is the decode's, so its occupancy is read against the wall without the drafting.
+        let decodeWall = wall - (avg ? mtpDraftSecondsPerToken * 1000 : mtpDraftMs * scale)
+        let cpuBusy = cpu > 0 && decodeWall > 0 && busyThreads > 0 ? cpu / (decodeWall * Double(busyThreads)) * 100 : -1
         return Breakdown(wallMs: wall, computeMs: compute, flashWaitMs: flash, mgmtMs: mgmt,
                          unattributedMs: max(0, wall - compute - flash - mgmt), isAverage: avg, cpuBusyPct: cpuBusy,
                          faultsPerToken: avg && avgCpuSecondsPerToken >= 0 ? avgMajfltPerToken : majflt * scale)

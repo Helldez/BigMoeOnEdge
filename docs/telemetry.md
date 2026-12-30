@@ -209,7 +209,9 @@ mtp: drafting costs <s> s/token on top of decode → <t> tok/s effective (vs <t>
 **Read this one before believing a speculated run is faster.** `tok/s` is computed from decode time
 alone, and drafting happens *between* decodes, so the headline rate does not include it. The
 effective rate does. On a run where speculation is not paying, the two can differ by tens of
-percent. See [mtp.md](mtp.md).
+percent. The server states the effective rate everywhere (`tok_s`, the `timings` of its
+OpenAI-compatible answers, its log, the last runs, the apps), and its token events' `wall_ms` holds the
+drafting too, as do the records it writes. See [mtp.md](mtp.md).
 
 With `--ngram` a third line reports coverage:
 

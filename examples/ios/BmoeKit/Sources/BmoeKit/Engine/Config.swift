@@ -77,6 +77,8 @@ public struct ConfigState: Equatable, Sendable {
     /// The last applied plan's decisions, or nil when none was applied.
     public let plan: [PlanDecision]?
     public let autoPlan: Bool
+    /// Whether the built-in agent thinks when a message does not say; nil from a server that does not tell.
+    public let agentThink: Bool?
     /// Values `PUT /api/config` could not parse, with the reason.
     public let rejected: [String: String]
 
@@ -93,10 +95,31 @@ public struct ConfigState: Equatable, Sendable {
         unmet = (j["unmet"].object ?? [:]).mapValues { $0.display }
         plan = j["plan"].isNull ? nil : PlanDecision.list(j["plan"])
         autoPlan = j["auto_plan"].bool(or: false)
+        agentThink = j["agent_think"].bool
         rejected = (j["rejected"].object ?? [:]).mapValues { $0.display }
     }
 
     public subscript(key: String) -> JSON { values[key] ?? .null }
+}
+
+/// The composer's Thinking switch for the loaded model: where it starts, and whether the model reasons
+/// whatever it is told, so that Off cuts its reasoning short instead (`think_ctl` "none").
+public struct ThinkingSwitch: Equatable, Sendable {
+    public let startsOn: Bool
+    public let alwaysThinks: Bool
+
+    /// Nil when there is nothing to switch: no model, or a server that cannot cut the reasoning short.
+    public init?(model: ModelInfo?, config: ConfigState?) {
+        guard let model else { return nil }
+        if model.thinkControl != "none" {
+            startsOn = config?["think"].bool != false
+            alwaysThinks = false
+        } else {
+            guard let agentThink = config?.agentThink else { return nil }
+            startsOn = agentThink
+            alwaysThinks = true
+        }
+    }
 }
 
 /// `GET /api/plan`: what the planner measured and what it decided for the configured model, and

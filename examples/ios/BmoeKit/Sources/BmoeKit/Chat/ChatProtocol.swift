@@ -75,7 +75,6 @@ public enum ChatProtocol {
         let decodes = s["mtp_decodes"].int64(or: 0)
         let drafted = s["mtp_drafted"].int64(or: 0)
         let accepted = s["mtp_accepted"].int64(or: 0)
-        let overhead = s["loop_overhead_s_tok"].double(or: 0)
         var out = String(format: "decode %.1f tok/s (%d tok)", tokS, tokens)
         if prefill > 0 {
             // The tokens this turn prefilled: with the conversation's leading tokens reused from the
@@ -87,10 +86,8 @@ public enum ChatProtocol {
         }
         if nPast >= 0 && nCtx > 0 { out += ", ctx \(nPast)/\(nCtx)" }
         if hit >= 0 { out += String(format: ", cache %.0f%%", hit) }
-        // With speculation on, the headline rate leaves out the drafting between decodes: show what
-        // the turn really ran at, and how often the guesses were right.
+        // With speculation on, how often the guesses were right (the rate already holds their time).
         if decodes > 0 && drafted > 0 {
-            if tokS > 0 { out += String(format: ", %.1f real", 1.0 / (1.0 / tokS + overhead)) }
             out += String(format: ", %.0f%% kept", 100.0 * Double(accepted) / Double(drafted))
         }
         if cancelled { out += ", stopped" }

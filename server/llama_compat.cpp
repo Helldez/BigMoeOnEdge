@@ -19,7 +19,7 @@ double per_second(double n, double seconds) {
 } // namespace
 
 json timings_json(const RunSummary & s) {
-    const double prompt_ms = s.prefill_seconds * 1e3, predicted_ms = s.gen_seconds * 1e3;
+    const double prompt_ms = s.prefill_seconds * 1e3, predicted_ms = s.served_seconds() * 1e3;
     return {{"cache_n", prompt_seen(s) - s.n_prompt},
             {"prompt_n", s.n_prompt},
             {"prompt_ms", prompt_ms},
@@ -28,7 +28,7 @@ json timings_json(const RunSummary & s) {
             {"predicted_n", s.n_generated},
             {"predicted_ms", predicted_ms},
             {"predicted_per_token_ms", s.n_generated > 0 ? predicted_ms / s.n_generated : 0.0},
-            {"predicted_per_second", per_second(s.n_generated, s.gen_seconds)}};
+            {"predicted_per_second", per_second(s.n_generated, s.served_seconds())}};
 }
 
 json prompt_progress_json(const PrefillProgress & p) {
@@ -41,12 +41,12 @@ void ServeTotals::add(const RunSummary & s) {
     prompt_cached += prompt_seen(s) - s.n_prompt;
     prompt_seconds += s.prefill_seconds;
     predicted_tokens += s.n_generated;
-    predicted_seconds += s.gen_seconds;
+    predicted_seconds += s.served_seconds();
     n_tokens_max = std::max(n_tokens_max, s.n_past);
     window_prompt_tokens += s.n_prompt;
     window_prompt_seconds += s.prefill_seconds;
     window_predicted_tokens += s.n_generated;
-    window_predicted_seconds += s.gen_seconds;
+    window_predicted_seconds += s.served_seconds();
 }
 
 std::string metrics_text(const ServeTotals & t, int processing, int deferred) {

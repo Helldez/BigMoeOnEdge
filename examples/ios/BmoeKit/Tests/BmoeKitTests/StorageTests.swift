@@ -98,4 +98,15 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(b.computeMs, 20, accuracy: 1e-9)
         XCTAssertEqual(b.unattributedMs, 3, accuracy: 1e-9)
     }
+
+    func testDraftingIsInTheSpeedAndNotInTheCpuOccupancy() throws {
+        var t = Telemetry()
+        t.computeThreads = 4
+        t.busyThreads = 4
+        t.apply(token: try JSON(parsing: #"{"step":1,"wall_ms":150,"mtp_draft_ms":60,"cpu_ms":360,"mtp_batch":3}"#))
+        XCTAssertEqual(t.tokensPerSecond, 20, accuracy: 1e-9)
+        XCTAssertEqual(t.breakdown.cpuBusyPct, 100, accuracy: 1e-9)
+        t.apply(done: try JSON(parsing: #"{"tokens":3,"tok_s":20,"mtp_draft_s_tok":0.02,"cpu_s_tok":0.12}"#))
+        XCTAssertEqual(t.breakdown.cpuBusyPct, 100, accuracy: 1e-9)
+    }
 }

@@ -177,7 +177,7 @@ conversation with no folder.
   (the local model, or a saved provider's model, saying that messages then go there). What changes
   one message rather than the conversation is behind one **+**: **Thinking** for a local model
   (when its template cannot switch reasoning off, the built-in agent explains the budget in the
-  menu and reports the applied limit or a warning once per message), **Attach an image** (below), and **Pick from options** (below, "Choose");
+  menu, and says once in the conversation what Off did), **Attach an image** (below), and **Pick from options** (below, "Choose");
   one that is on is said in words beside the +. Under a finger every chip is 44 px and the
   placeholder does not mention keys; at a phone's width the bar is one row: the agent, folder and
   mode as their icons (their words kept for a screen reader), the model's name (without its file

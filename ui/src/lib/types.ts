@@ -714,6 +714,8 @@ export interface TokenEvent {
   cpu_ms: number;
   dense_resident_frac: number;
   mtp_batch: number;
+  /** The part of wall_ms spent drafting beside the decode, on a pass's first token; absent from an older server. */
+  mtp_draft_ms?: number;
   /** The mean of the CPU's thermal sensors in °C; absent where the platform publishes none. */
   cpu_temp_c?: number;
 }
