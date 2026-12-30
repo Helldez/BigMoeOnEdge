@@ -6,6 +6,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **The web UI says which computer it is on** (#953): its name under the app's, in the sidebar, and first in the
+  browser tab's title, so several servers open side by side can be told apart. It is the name given to the computer
+  where the system keeps one, else its network name. `GET /api/info` has it as `host.name`.
+- **The browser tab says when its computer is working** (#953): a `●` leads the tab's title while the model answers,
+  whoever asked, so a row of tabs shows which computers are busy without opening each one.
 ### Fixed
 
 - **The Android engine's notification no longer looks like a download** (#869). It stood under the
