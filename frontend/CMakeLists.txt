@@ -8,6 +8,14 @@ if(WIN32)
     target_link_libraries(bmoe_frontend PUBLIC shell32 ole32)
 endif()
 
+# The backend packs installed in the data folder (installed_packs.h): the server installs them, and the
+# server and the CLI load them. Not in bmoe_frontend: it reads the engine's version and nlohmann/json.
+if(BMOE_HAVE_LLAMA)
+    add_library(bmoe_installed_packs STATIC installed_packs.cpp)
+    target_link_libraries(bmoe_installed_packs PUBLIC bmoe_frontend PRIVATE bmoe_core)
+    target_include_directories(bmoe_installed_packs SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/vendor)
+endif()
+
 # Only the server and CLI load compute modules. The desktop supervisor also uses
 # bmoe_frontend but must not link the engine or its driver dependencies.
 if(BMOE_HAVE_LLAMA)

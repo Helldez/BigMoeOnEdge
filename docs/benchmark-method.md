@@ -27,9 +27,10 @@ bmoe-cli -m MODEL.gguf --moe-stream --cache-mb auto --io-threads 4 -t 4 -n 256 \
   (see [limitations.md](limitations.md)).
 - **Report** `s/token`, the `compute + flash I/O` split from the `moe-stream:` line, and the
   `moe-cache:` hit rate.
-- **Drivers:** `scripts/bench-report.sh` (host: three `--auto` runs, the first load, the plan on its
-  record and that plan with `--overlap` pinned, each with the plan it chose and its prediction
-  against the measurement, one paste-ready block), `scripts/bench-run.sh`
+- **Drivers:** `scripts/bench-report.py` (Linux, macOS, Windows: `--auto` runs at the server's context, the first
+  load, the plan on its record, that plan with `--overlap` pinned where experts stream, and on a long prompt, each
+  with the plan it chose and its prediction against the measurement, one paste-ready block; `--app` measures the
+  model open in the app or a server instead, with its settings; `bench-report.sh` is the same script), `scripts/bench-run.sh`
   (device-side over adb, prompt baked in, also samples peak RSS, the `MemAvailable` floor and CPU
   and battery temperature).
 

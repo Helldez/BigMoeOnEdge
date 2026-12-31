@@ -47,7 +47,8 @@ we do not fork llama.cpp. See `docs/architecture.md` and `docs/seam.md`.
   The CLI parses and documents its flags from it; front-ends render their settings from its JSON
   (`bmoe-cli --describe-params`).
 - `frontend/`: what every front-end does the same way: `user_dirs` (the per-user data, config and
-  home folders) and `backend_env` (the one table of what the compute backends read from their
+  home folders), `installed_packs` (the backend packs in the data folder, which the server installs and every
+  front-end loads) and `backend_env` (the one table of what the compute backends read from their
   environment, set before any loads; `docs/backends.md`). A backend default is an entry there, measured, never an ad-hoc `setenv`.
 - `cli/`: `bmoe-cli`; `cli_env.cpp` is the ONLY place engine environment overrides are read.
 - `server/`: `bmoe-server`, the engine behind the desktop web UI (`docs/server-api.md`). A

@@ -60,13 +60,6 @@ const char * build_target();
 // found where the system's loader looks. Loaded and released at once; nothing of it is called.
 bool library_loads(const std::string & name);
 
-// Readies the backend modules about to be loaded from folders other than the executable's (the
-// packs, docs/backends.md), so the libraries each carries beside itself are found. On Windows a
-// module loaded by its path looks for its own dependencies in the program's folder and the
-// system's, not its own: each is loaded first with its folder searched. Elsewhere a module finds
-// them through its run path, and this does nothing.
-void prepare_backend_modules(const std::vector<std::string> & module_paths);
-
 // The calendar time `t` reads in this machine's time zone, and in UTC. Safe from any thread: the C
 // library's localtime and gmtime fill one buffer shared across the process.
 std::tm local_time(std::time_t t);

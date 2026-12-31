@@ -374,6 +374,12 @@ if(PYTHON3 AND TARGET bmoe_server AND BMOE_BACKEND_MODULES AND NOT ANDROID AND N
     set_tests_properties(backend_start PROPERTIES TIMEOUT 90)
 endif()
 
+# The packs the app installed are the CLI's (installed_packs.h). Not on Windows, whose data folder is a
+# known folder no environment entry moves.
+if(PYTHON3 AND TARGET bmoe-cli AND BMOE_BACKEND_MODULES AND NOT WIN32 AND NOT ANDROID AND NOT IOS)
+    add_test(NAME cli_packs COMMAND ${PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/cli_packs_test.py $<TARGET_FILE:bmoe-cli>)
+endif()
+
 # The overlap gates (G4, G5b, S2) need the fork's expert-ready hook, which a module build only finds
 # at run time, in the CPU backend it loaded. By default they skip themselves where it is absent, so a
 # build on stock upstream still passes its gates; the build whose job is to prove --overlap turns
@@ -416,6 +422,13 @@ if(PYTHON3)
             set(_other_lora_fixture "TINY_MOE_LORA_${spec}")
         endif()
     endforeach()
+
+    # The benchmark a person runs and pastes (scripts/bench-report.py), on every system the tests run on.
+    if(TARGET bmoe-cli AND TARGET bmoe-server)
+        add_test(NAME bench_report COMMAND ${PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/bench_report_test.py
+                 $<TARGET_FILE:bmoe-cli> $<TARGET_FILE:bmoe-server> "${CMAKE_CURRENT_BINARY_DIR}/tiny-moe-qwen3moe.gguf")
+        set_tests_properties(bench_report PROPERTIES FIXTURES_REQUIRED TINY_MOE_MODEL_qwen3moe TIMEOUT 300)
+    endif()
 
     # The looped fixture with its experts in NVFP4, a format whose scale is a tensor of its own (#888):
     # layers that run the same experts must find those scales on every path, the device cache's included.

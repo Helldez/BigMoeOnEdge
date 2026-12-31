@@ -4,6 +4,7 @@
 // and name the feed hands on to a download or a path.
 #pragma once
 
+#include "installed_packs.h"
 #include "json_util.h"
 
 #include <array>
@@ -84,9 +85,7 @@ bool read_signed_feed(const std::string & text,
 bool parse_version(const std::string & text, std::array<uint64_t, 3> & out);
 int compare_versions(const std::array<uint64_t, 3> & a, const std::array<uint64_t, 3> & b);
 
-// A pack id as it becomes a folder name: lowercase letters, digits and '-', not starting with
-// '-', at most 32 characters.
-bool is_pack_id(const std::string & id);
+using frontend::is_pack_id;
 
 // What GET /api/update answers: {current, latest, available, notes, published, target, installer}:
 // `available` when the feed's release is newer than `current`, `installer` this target's (null when

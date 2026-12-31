@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <set>
-#include <sstream>
 
 namespace fs = std::filesystem;
 
@@ -33,79 +31,6 @@ bool pack_applies(const FeedPack & pack, const LibraryProbe & loads) {
     for (const std::string & lib : pack.needs_any)
         if (loads(lib)) return true;
     return false;
-}
-
-std::vector<std::string> backend_pack_dirs(const std::string & backends_root) {
-    std::vector<std::string> out;
-    std::error_code ec;
-    for (fs::directory_iterator it(fs::u8path(backends_root), ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().u8string();
-        if (name.empty() || name[0] == '.') continue;
-        std::error_code tec;
-        // A link to a folder elsewhere is not a pack this server installed.
-        if (!it->is_directory(tec) || it->is_symlink(tec)) continue;
-        out.push_back(it->path().u8string());
-    }
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
-bool read_pack_marker(const std::string & pack_dir, InstalledPack & out) {
-    std::ifstream in(fs::u8path(pack_dir) / k_pack_marker, std::ios::binary);
-    if (!in) return false;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    try {
-        const json j = json::parse(ss.str());
-        if (!j.is_object() || !j.contains("id") || !j["id"].is_string()) return false;
-        out.id = j["id"].get<std::string>();
-        out.version = j.value("version", "");
-        out.sha256 = j.value("sha256", "");
-    } catch (const std::exception &) {
-        return false;
-    }
-    return is_pack_id(out.id);
-}
-
-bool write_pack_marker(const std::string & pack_dir, const InstalledPack & pack, std::string & err) {
-    std::ofstream out(fs::u8path(pack_dir) / k_pack_marker, std::ios::binary | std::ios::trunc);
-    out << json{{"id", pack.id}, {"version", pack.version}, {"sha256", pack.sha256}}.dump(2) << "\n";
-    if (!out) {
-        err = "could not write the pack's " + std::string(k_pack_marker);
-        return false;
-    }
-    return true;
-}
-
-std::vector<InstalledPack> installed_packs(const std::string & backends_root) {
-    std::vector<InstalledPack> out;
-    for (const std::string & dir : backend_pack_dirs(backends_root)) {
-        InstalledPack p;
-        // The folder is named after the pack it holds; a marker that says otherwise is not believed.
-        if (read_pack_marker(dir, p) && p.id == fs::u8path(dir).filename().u8string()) out.push_back(p);
-    }
-    return out;
-}
-
-bool pack_matches_engine(const std::string & pack_version, const std::string & engine_version) {
-    return !pack_version.empty() && pack_version == engine_version;
-}
-
-std::vector<std::string> loadable_pack_dirs(const std::string & backends_root,
-                                            const std::string & engine_version,
-                                            std::vector<std::string> * skipped) {
-    std::vector<std::string> out;
-    for (const std::string & dir : backend_pack_dirs(backends_root)) {
-        InstalledPack p;
-        if (read_pack_marker(dir, p) && !pack_matches_engine(p.version, engine_version)) {
-            if (skipped)
-                skipped->push_back(fs::u8path(dir).filename().u8string() + " (" +
-                                   (p.version.empty() ? "no release named" : p.version) + ")");
-            continue;
-        }
-        out.push_back(dir);
-    }
-    return out;
 }
 
 std::string archive_entry_refusal(const std::string & raw) {

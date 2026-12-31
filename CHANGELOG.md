@@ -6,6 +6,25 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- **The benchmark measures the app too** (#981). `scripts/bench-report.py --app` sends three messages to the model
+  open in the desktop app, a server or a phone serving on the network, and prints the speeds the app shows with the
+  settings and the plan behind them. It changes no setting.
+- **The benchmark runs on Windows**, from any prompt: it is one Python script (3.8+, nothing to install) for Linux,
+  macOS and Windows. `scripts/bench-report.sh` is still the command, and calls it.
+
+### Changed
+- **The benchmark reports what a run depends on**: the context, the batch width, the layers on a device, and the
+  settings given by hand; the streaming columns appear only where experts stream. It adds a run on a prompt of about
+  3000 tokens, since 30 tokens do not time a prompt, counts a draft's own time in the answer speed as the app does, and skips the `--overlap` run where nothing streams. Its context
+  is now the server's 16384 tokens, not `bmoe-cli`'s 2048, so new rows are not measured like the ones before. The
+  report no longer prints a folder's path.
+
+### Fixed
+- **`bmoe-cli` uses the GPU packs the app installed** (#981). It loaded backends from its own folder only, so with the
+  CUDA pack installed by the app, the app ran on CUDA and a terminal on Vulkan or the CPU. A pack of another release is
+  left out, as in the app.
+
 ## [0.61.0] - 2026-12-30
 
 ### Added

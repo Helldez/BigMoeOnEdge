@@ -12,13 +12,19 @@ your machine and rows compare.
 
 ## Start here
 
-**Which model?** Any MoE llama.cpp loads ([which-models-stream.md](which-models-stream.md)), any quantization. No model
-yet? The [catalog table](#models-that-line-up-with-the-readme) lists what the app ships. Larger
-than your RAM is the interesting case; one that fits is still a valid row, and there `--auto` runs
-it resident (and on your GPU, with a build that carries one). The report asks which of the two you
-are in.
+**Which model?** Any model llama.cpp loads, any quantization. The table is about expert streaming, so a MoE
+([which-models-stream.md](which-models-stream.md)) larger than your RAM is the interesting case; one that fits,
+or a dense model, is measured the same way, and there `--auto` runs it without streaming (on your GPU, with a
+backend for it). No model yet? The [catalog table](#models-that-line-up-with-the-readme) lists what the app ships.
 
-### PC or laptop, Linux and macOS
+**Two ways to measure,** one script. It needs Python 3.8 or newer and nothing else, on Linux, macOS and Windows.
+
+| | Command | Use it for |
+|---|---|---|
+| The protocol | `scripts/bench-report.py model.gguf` | a row for the table: `bmoe-cli --auto`, no settings |
+| What the app does | `scripts/bench-report.py --app` | an issue about the speed you see: the model you have open, with your settings |
+
+### PC or laptop: Linux, macOS, Windows
 
 ```bash
 git clone --recursive https://github.com/Helldez/BigMoeOnEdge.git
@@ -26,30 +32,49 @@ cd BigMoeOnEdge
 scripts/bench-report.sh /path/to/model.gguf
 ```
 
-It builds the CLI, records your CPU / RAM / drive, measures the drive at the request size the
-engine actually issues, runs the model three times with `--auto` (see [the protocol](#the-protocol)),
-prints two markdown tables, the plan each run chose and what it predicted against what it
-measured. Paste all of it. Done.
+On Windows, from PowerShell or a command prompt: `py scripts\bench-report.py C:\path\to\model.gguf`
+(`bench-report.sh` is the same script, for a shell).
 
-- **No toolchain?** Every release attaches a prebuilt `bmoe-cli` (Linux x86_64 / aarch64, macOS
-  arm64, Windows x86_64). Point the script at it: `BMOE_CLI=/path/to/bmoe-cli scripts/bench-report.sh model.gguf`.
-- **A GPU in the box?** `--auto` uses it only if the binary carries its backend. The release
-  archives carry Vulkan on Linux and Windows and Metal on macOS. For an NVIDIA card on x86_64, also
-  download `bmoe-pack-cuda-<tag>-<target>` from the same release and extract it **inside** the
-  archive's folder, next to `bmoe-cli`. Extracted next to that folder, it is not loaded and the run
-  stays on the CPU. A build of your own with `-DGGML_CUDA=ON` puts the module there by itself. The
-  plan in the report says which devices it used.
+It records your CPU, RAM, drive and devices, runs the model with `--auto` (see [the protocol](#the-protocol)) and
+prints the tables, the plan each run chose and what it predicted against what it measured. Paste all of it; the
+same text is saved in `.bench-report/`. Done.
+
+- **Which `bmoe-cli`?** The one `BMOE_CLI` names, else the checkout's build, else an installed one, else, on Linux
+  and macOS, it builds one. Every release attaches prebuilt ones; the script says which it used.
+- **A GPU in the box?** `--auto` uses it only if the binary has its backend. The release
+  archives carry Vulkan on Linux and Windows and Metal on macOS. For an NVIDIA card, the CUDA pack the app
+  installed is used by a `bmoe-cli` of the same release. Without the app, download
+  `bmoe-pack-cuda-<tag>-<target>` from the same release and extract it **inside** the archive's folder, next to
+  `bmoe-cli`. Extracted next to that folder, it is not loaded and the run stays on another backend or the CPU. A
+  build of your own with `-DGGML_CUDA=ON` puts the module there by itself. The report names the devices found.
 - **Binary will not start?** The archives carry one CPU module per instruction-set tier and pick the
   best one this machine runs, so no particular CPU is assumed. The Linux aarch64 archive needs
-  glibc 2.38 or newer (Ubuntu 24.04); the x86_64 one runs from Ubuntu 22.04. Drop `BMOE_CLI=` and
-  it builds from source.
-- **Windows:** use the prebuilt binary with the command under [On a phone](#on-a-phone), minus the
-  `adb shell`. The script itself is Linux and macOS only.
+  glibc 2.38 or newer (Ubuntu 24.04); the x86_64 one runs from Ubuntu 22.04. Remove the archive's
+  `bmoe-cli` from `BMOE_CLI` and PATH, and the script builds from source.
+
+### The app, or a server, as you set it
+
+Load the model the way you want it measured, then:
+
+```bash
+scripts/bench-report.py --app                                    # the desktop app or bmoe-server on this computer
+scripts/bench-report.py --app http://192.168.1.20:8765 --api-key KEY   # one on another device
+```
+
+It changes no setting and loads nothing. It sends three messages, two short and one of about 3000 tokens, and
+reports the speeds the app shows, the settings you set by hand and the plan the model was loaded with. The messages
+do not appear in your chats, but they take the model's context: the next message in an open chat reads it from the
+start once. Anything else using the server meanwhile slows the numbers.
+
+The app must be listening where the script looks: `http://127.0.0.1:8765` unless you changed the port. For a
+phone, turn on **Serve on the network** in its settings and pass the address and key it shows. An address on the
+network is not encrypted, so use it on one you trust.
 
 ### Android phone
 
-- **Easy path:** install the release APK, load a model from its catalog, generate at least 256
-  tokens, screenshot the telemetry panel. Check two settings first, or the row is measuring
+- **Easy path:** install the release APK, load a model from its catalog, and either measure it from a computer
+  ([above](#the-app-or-a-server-as-you-set-it)) or generate at least 256
+  tokens and screenshot the telemetry panel. Check two settings first, or the row is measuring
   something else: **Auto-plan On** (the Plan screen; on by default where the planner is built in)
   and **cold-expert dropping Off** (it defaults to 75 %, which is a lossy speedup).
 - **Exact path** (comparable with the PC rows): push `bmoe-cli` and run it over adb, see
@@ -62,7 +87,7 @@ empty unless you run the storage probe yourself.
 
 | | Status |
 |---|---|
-| **Mac**, Apple silicon or Intel | Works. A direct request is served with `F_NOCACHE` (Apple's uncached-descriptor mode — a caching hint, not Linux `O_DIRECT`: no alignment, no DMA promise), and `o_direct` reports what the open actually achieved. Uncached reads can sit below the buffered rate on the same drive, so a Mac row's flash column may read slower than the storage probe suggests; that is the honest number, not a malfunction. A shell cannot bypass the page cache on macOS, so the script's storage column there is the engine's own probe (the `plan: storage:` line, one lane at the engine's request size, read with `F_NOCACHE`), labelled as such. Say "macOS" in your report. A 64 or 128 GB Mac is still a row we want. |
+| **Mac**, Apple silicon or Intel | Works. A direct request is served with `F_NOCACHE` (Apple's uncached-descriptor mode — a caching hint, not Linux `O_DIRECT`: no alignment, no DMA promise), and `o_direct` reports what the open actually achieved. Uncached reads can sit below the buffered rate on the same drive, so a Mac row's flash column may read slower than the storage probe suggests; that is the honest number, not a malfunction. A 64 or 128 GB Mac is still a row we want. |
 | **iPhone, iPad** | iOS does not run command-line binaries, so [`examples/ios`](../examples/ios) builds `bmoe-cli` into a harness app you sign and sideload yourself. It has run a 35B on a real iPhone ([#235](https://github.com/Helldez/BigMoeOnEdge/issues/235)); a row from yours is welcome, run with `--auto --plan-explain` and with the plan it printed. |
 
 ### What happens to your row
@@ -80,7 +105,11 @@ the planner hands what fits to the GPUs the build carries, keeps a model that fi
 without streaming, and streams only the experts left over. It is the row to compare with other
 engines on the same hardware.
 
-The script runs it three times. Twice because the planner learns between the two
+The context is 16384 tokens, the one the server opens a model with. `bmoe-cli` alone defaults to 2048, and rows
+measured before this was set (0.61.0 and earlier) used that: the smaller context leaves more memory for the cache or
+for layers on a card. The report has it as a column.
+
+The script loads the model up to four times. Twice because the planner learns between the two
 ([measured-planning.md](measured-planning.md)). The first load records what the model routed and
 measures the lossless knobs (threads, `--overlap`) on its first answer; the second plans on that
 record: the cache priced on the model's own hit curve, the knobs at their measured verdict. The
@@ -89,7 +118,9 @@ row for the table**; the first says what a cold planner predicted, and the `plan
 measured ...` line under each run is the planner's error on your machine, which is the other thing a
 row is for. The third run is the second with `--overlap` pinned: overlap changes no output, the
 planner arms it only when its trial measured it 10% faster, and this row says what that margin left
-on your machine; it sits beside the table row, labelled, like any lossless-knob row. The record lives
+on your machine; it sits beside the table row, labelled, like any lossless-knob row. It is skipped where nothing
+streams, since overlap acts on streamed reads. The fourth is the second again on a prompt of about 3000 tokens: the
+protocol's own prompt is some 30 tokens, too short to time how fast a prompt is read. The record lives
 under the script's output folder (`--routing-dir`) and is cleared at each invocation, so a first
 load is always a first load. The script waits between the runs: the
 kernel returns a process's locked memory in the seconds after it exits, and a plan made before that
@@ -106,12 +137,19 @@ Override with an environment variable, and say so in the issue:
 | Variable | Default | Change it if |
 |---|---|---|
 | `N_PREDICT` | 256 | never below 256, the cache is still warming |
-| `BENCH_RUNS` | 3 | 2 skips the `--overlap` row; 1 reports the first load alone (a model so large that one run is what the machine affords) |
+| `BENCH_RUNS` | 4 | 3 skips the long prompt; 2 also the `--overlap` row; 1 reports the first load alone (a model so large that one run is what the machine affords) |
 | `BENCH_SETTLE` | 30 | seconds between the runs; raise it when the note under the table says the second plan saw less memory than the first |
 
-Flags after the model path reach `bmoe-cli` verbatim: only the ones that change the model, not the
-engine (`--think` to measure a reasoning run, `--n-expert-used 6` for a turbo top-k row, which is lossy and
-sits *next to* the default row). To understand what the plan chose, see
+Flags after the model path reach `bmoe-cli` verbatim, and the report names them. For a row, only the ones that
+change the model, not the engine (`--think` to measure a reasoning run, `--n-expert-used 6` for a turbo top-k row,
+which is lossy and sits *next to* the default row). For an issue about settings, pass those settings, for example
+a long context with a smaller cache type:
+
+```bash
+scripts/bench-report.sh model.gguf -c 131072 -ctk q4_0 -ctv q4_0 --ubatch 1024
+```
+
+To understand what the plan chose, see
 [benchmark-method.md](benchmark-method.md) and [hardware-planning.md](hardware-planning.md).
 
 Check the `mode:` line before reporting a number. It says `expert streaming` when
@@ -120,12 +158,13 @@ the right answer on that machine, not a missing flag.
 
 ### On a phone
 
-`bench-report.sh` is Linux and macOS only. On Android, push `bmoe-cli` (from
-`scripts/build-android.ps1`, or the aarch64 release binary) and run the same protocol:
+The script does not run on a phone. It measures the phone's app from a computer
+([above](#the-app-or-a-server-as-you-set-it)); for the protocol itself, push `bmoe-cli` (from
+`scripts/build-android.ps1`) and run it over adb:
 
 ```bash
 adb push MODEL.gguf /data/local/tmp/
-adb shell /data/local/tmp/bmoe-cli -m /data/local/tmp/MODEL.gguf --chatml -n 256 \
+adb shell /data/local/tmp/bmoe-cli -m /data/local/tmp/MODEL.gguf --chatml -n 256 -c 16384 \
   --auto --plan-explain --csv /data/local/tmp/run.csv \
   -p "Write a long detailed essay about the history of computing including its origins its key milestones the people involved and the future directions of the field"
 ```
@@ -171,7 +210,7 @@ without them cannot be placed in the table.
 | Flash/token | MiB read from the drive per generated token | whether the cache is working |
 | Cache hit | share of expert reads served from RAM | the same, from the other side |
 | majflt/tok | major page faults per token | non-zero means the dense weights were being evicted mid-run: the OS, not the engine, is in charge |
-| Storage read, 512 KiB O_DIRECT | the drive's raw rate at the engine's request size | the ceiling. Stall far above `Flash/token` over that rate means a request-size or queue problem, not bandwidth |
+| Storage read | the drive's rate as the engine's own probe reads it, one lane at the request size nearest 512 KiB, past the page cache. Rows up to 0.61.0 measured it with `dd` on Linux | the ceiling. Stall far above `Flash/token` over that rate means a request-size or queue problem, not bandwidth |
 
 On a phone, the app's telemetry panel and the CSV from `scripts/bench-run.sh` carry the same fields.
 

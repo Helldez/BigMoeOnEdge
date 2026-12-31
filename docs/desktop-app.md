@@ -211,8 +211,9 @@ log names it, and `GET /api/backends` lists it with `loaded: false`) until it is
 and the feed's packs are not installed into an older server. A folder under `<data>/backends/` with
 no `pack.json`, put there by hand, is loaded as it is.
 
-Pack archives are flat (their files at the top), so `bmoe-cli`, which loads modules from its own
-folder only, takes one when it is extracted there by hand.
+`bmoe-cli` loads the packs installed here too, under the same rule, so a run from a terminal uses the
+card the app uses. Pack archives are flat (their files at the top), so without the app `bmoe-cli` takes
+one that is extracted by hand into its own folder.
 
 ## Updates
 
