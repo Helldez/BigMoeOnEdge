@@ -7,12 +7,12 @@ body:
     attributes:
       value: |
         Thanks for measuring. The protocol and the results table are in
-        [docs/community-benchmarks.md](../blob/main/docs/community-benchmarks.md). On Linux/macOS,
-        `scripts/bench-report.sh MODEL.gguf` runs the model with `--auto` (what the engine does on
-        this machine, GPUs included) and prints the tables and the plan below for you; on Android use
-        the app's telemetry panel with Auto-plan on, or `bmoe-cli --auto` over adb with the command
-        that page lists. Rows run with settings forced by hand are not comparable. macOS rows are welcome with a caveat (no page-cache bypass yet); iPhone is
-        not supported. Every accepted row lands in the table with your GitHub handle.
+        [docs/community-benchmarks.md](../blob/main/docs/community-benchmarks.md). On Linux, macOS and Windows,
+        `scripts/bench-report.py MODEL.gguf` runs the model with `--auto` (what the engine does on
+        this machine, GPUs included) and prints the tables and the plan below for you.
+        `scripts/bench-report.py --app` does the same for the model open in the app, a phone's
+        included, with the settings it has. Rows run with settings forced by hand are not comparable
+        with the table, but they are what an issue about those settings needs. Every accepted row lands in the table with your GitHub handle.
   - type: input
     id: hardware
     attributes:
@@ -32,7 +32,7 @@ body:
     id: model
     attributes:
       label: Model and quantization
-      description: Any MoE llama.cpp loads (docs/which-models-stream.md), in any quant. Name, quant, file size, and where it came from.
+      description: Any model llama.cpp loads, in any quant. Name, quant, file size, and where it came from.
       placeholder: "Qwen3.6-35B-A3B Q4_K_M, 22.3 GB, bartowski/Qwen_Qwen3.6-35B-A3B-GGUF"
     validations:
       required: true
@@ -44,6 +44,7 @@ body:
       options:
         - "Larger than RAM (streaming is the only way to run it)"
         - "Fits in RAM (--auto runs it resident)"
+        - "On a GPU, whole or in part"
     validations:
       required: true
   - type: input
@@ -58,7 +59,7 @@ body:
     attributes:
       label: Measured result
       description: |
-        Paste the block `scripts/bench-report.sh` prints (the tables and the plan), or the `=== perf ===` lines
+        Paste the block `scripts/bench-report.py` prints (the tables and the plan), or the `=== perf ===` lines
         plus the `# summary` trailer of the CSV. tok/s alone is not enough: stall, cache hit and
         flash/token are what make the number comparable.
       render: markdown
@@ -68,7 +69,7 @@ body:
     id: command
     attributes:
       label: Exact command
-      description: Only if you passed extra flags after the model path (e.g. --no-think) or set N_PREDICT.
+      description: Only if you passed extra flags after the model path (e.g. --no-think) or set an environment variable.
       render: shell
   - type: textarea
     id: notes

@@ -292,21 +292,6 @@ bool library_loads(const std::string & name) {
 #endif
 }
 
-void prepare_backend_modules(const std::vector<std::string> & module_paths) {
-#if defined(_WIN32)
-    // Loaded with its own folder searched for what it links (the vendor runtime the pack carries),
-    // and kept loaded: ggml's own load of the same path then finds it in the process.
-    for (const std::string & p : module_paths) {
-        const fs::path path = fs::u8path(p);
-        std::fprintf(stderr, "bmoe: preloading backend pack module %s ...\n", path.filename().u8string().c_str());
-        std::fflush(stderr);
-        LoadLibraryExW(path.wstring().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-    }
-#else
-    (void) module_paths;
-#endif
-}
-
 std::tm local_time(std::time_t t) {
     std::tm tm{};
 #if defined(_WIN32)

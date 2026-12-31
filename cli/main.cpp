@@ -19,6 +19,7 @@
 #include "bmoe/decode_trace.h"
 #include "backend_env.h"
 #include "backend_start.h"
+#include "installed_packs.h"
 #include "user_dirs.h"
 
 #include <cstdio>
@@ -107,7 +108,7 @@ static void print_predict_report(const RunSummary & s) {
 }
 
 int main(int argc, char ** argv) {
-    if (const auto rc = frontend::backend_probe_child(argc, argv)) return *rc;
+    if (const auto rc = frontend::backend_probe_child(argc, argv, frontend::prepare_backend_modules)) return *rc;
     CliOptions o;
     if (const std::optional<int> rc = parse_args(argc, argv, o)) return *rc;
     RunConfig & cfg = o.cfg;
@@ -129,9 +130,12 @@ int main(int argc, char ** argv) {
         cfg.moe.cache_auto = true;
 
     // What the backends read from their environment, as every front-end sets it (frontend/backend_env.h),
-    // then every backend beside the executable, once, before anything asks ggml about devices.
+    // then every backend beside the executable and in the packs the app installed, once, before anything
+    // asks ggml about devices.
     frontend::BackendStart start;
     start.data_dir = frontend::default_data_dir();
+    start.pack_dirs = frontend::packs_to_load(start.data_dir);
+    start.prepare = frontend::prepare_backend_modules;
     start.device_child = !o.probe_device.empty();
     frontend::prepare_compute_backends(start.data_dir);
     frontend::start_backends(start);

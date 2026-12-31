@@ -440,9 +440,9 @@ jobs:
           Fedora 39). On an older distribution build from source with scripts/build-host.sh, one
           command.
 
-          Benchmark on this machine, printing the tables for a benchmark-report issue (Linux and
-          macOS; on Windows run the protocol command from docs/community-benchmarks.md by hand):
-            BMOE_CLI=\$PWD/bmoe-cli scripts/bench-report.sh /path/to/model.gguf
+          Benchmark on this machine, printing the tables for a benchmark-report issue (needs
+          Python; set BMOE_CLI to this folder's $EXE first):
+            python3 scripts/bench-report.py /path/to/model.gguf
           from a checkout of https://github.com/Helldez/BigMoeOnEdge (docs/community-benchmarks.md).
 
           The web UI: ./$SRV --open (or double-click $SRV on Windows) serves it at

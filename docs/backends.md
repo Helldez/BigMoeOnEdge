@@ -286,8 +286,8 @@ the desktop app installs where it applies ([desktop-app.md](desktop-app.md)). Th
 it into `<data>/backends/<id>/`, and at start-up the engine loads modules from each folder under
 `<data>/backends/` after the executable's own (the folder of the executable's file, every link to
 it resolved, so a link on PATH such as `install.sh` makes still finds them: #605). `core/` does not know the data folder, so
-`register_backends()` takes the folders from its front-end (the server; the CLI passes none and
-loads from its own folder only). A folder adds a module only for a backend no folder before it
+`register_backends()` takes the folders from its front-end (the server and the CLI pass the same ones,
+`frontend/installed_packs.h`). A folder adds a module only for a backend no folder before it
 had, the executable's first, so no device registers twice; within a folder the module named after
 its backend alone is taken over a variant, and a file named like one beside the executable
 (ggml's own base library) is never loaded twice (`extra_backend_modules`, `bmoe/probe.h`). On

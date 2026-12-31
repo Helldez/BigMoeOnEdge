@@ -256,13 +256,6 @@ int compare_versions(const std::array<uint64_t, 3> & a, const std::array<uint64_
     return 0;
 }
 
-bool is_pack_id(const std::string & id) {
-    if (id.empty() || id.size() > 32 || id[0] == '-') return false;
-    for (const char c : id)
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
-    return true;
-}
-
 json update_answer(const Feed & feed, const std::string & current, const std::string & target) {
     std::array<uint64_t, 3> cur{}, latest{};
     const bool newer =

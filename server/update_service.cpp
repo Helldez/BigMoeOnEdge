@@ -81,7 +81,7 @@ UpdateService::~UpdateService() {
 }
 
 std::string UpdateService::backends_root() const {
-    return (fs::u8path(cfg_.data_dir) / "backends").u8string();
+    return frontend::backends_root(cfg_.data_dir);
 }
 
 std::string UpdateService::updates_dir() const {

@@ -218,6 +218,16 @@ lines `model load: weights N% copied` say whether a load is slow or stuck.
 
 ## Fixed
 
+### The app runs on CUDA and `bmoe-cli` on the same computer does not (#981)
+
+- **Seen on** 0.60.0, Windows, an 8 GB NVIDIA card, with the CUDA pack installed by the app.
+- **How to recognise it.** The app lists the card under CUDA. The plan of a terminal run (`--auto --plan-explain`)
+  names it under Vulkan only, or not at all, and the two speeds do not agree.
+- **Cause.** Confirmed in the code. The app keeps its packs in the data folder, and `bmoe-cli` loaded backends from
+  its own folder alone. The benchmark script runs `bmoe-cli`, so it measured the other backend.
+- **Fixed after** 0.61.0: `bmoe-cli` loads the packs the app installed, when both are the same release.
+- **Up to 0.61.0.** Extract `bmoe-pack-cuda-<tag>-<target>` of the same release inside the folder of `bmoe-cli`.
+
 ### Connect refuses an agent's YAML settings, or leaves them unreadable (#966)
 
 - **Seen on** 0.59.0, Windows, Oh My Pi. The same code is in 0.54.0 to 0.60.0 and on every system, for the agents

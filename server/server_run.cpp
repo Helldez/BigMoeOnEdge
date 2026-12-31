@@ -16,6 +16,7 @@
 #include "cpu_thermal.h"
 #include "feed_key.h"
 #include "http_reply.h"
+#include "installed_packs.h"
 #include "listen_port.h"
 #include "log_file.h"
 #include "param_keys.h"
@@ -292,21 +293,13 @@ frontend::BackendStart prepare_backends(const std::string & data_dir, bool load)
     // What a backend reads from its environment, set before any backend is loaded.
     if (load) frontend::prepare_compute_backends(data_dir);
     // A pack replaced while in use is moved into place first.
-    const std::string backends_root = (fs::u8path(data_dir) / "backends").u8string();
-    for (const std::string & w : finish_pending_packs(backends_root))
+    for (const std::string & w : finish_pending_packs(frontend::backends_root(data_dir)))
         std::fprintf(stderr, "warning: %s\n", w.c_str());
-    // Only the packs of this release: one left by an earlier version is not loaded (backend_packs.h).
-    std::vector<std::string> other_release;
-    const std::vector<std::string> pack_dirs = loadable_pack_dirs(backends_root, version(), &other_release);
-    for (const std::string & p : other_release)
-        std::fprintf(stderr,
-                     "warning: backend pack %s is not this release's (%s) and is not loaded: install it again "
-                     "from Settings\n",
-                     p.c_str(), version());
     frontend::BackendStart start;
     start.data_dir = data_dir;
-    start.pack_dirs = pack_dirs;
-    start.prepare = platform::prepare_backend_modules;
+    // Only the packs of this release: one left by an earlier version is not loaded.
+    start.pack_dirs = frontend::packs_to_load(data_dir);
+    start.prepare = frontend::prepare_backend_modules;
     return start;
 }
 
@@ -618,7 +611,7 @@ int run(int argc, char ** argv) {
 }
 
 int run(int argc, char ** argv, const Embedding & embedding) {
-    if (const auto rc = frontend::backend_probe_child(argc, argv, platform::prepare_backend_modules)) return *rc;
+    if (const auto rc = frontend::backend_probe_child(argc, argv, frontend::prepare_backend_modules)) return *rc;
     // `service <verb>`: the server as a service of the init system (service_manager.h). The
     // installer parses the arguments the service will start with exactly as this start does.
     if (argc >= 2 && std::string(argv[1]) == "connect") return run_connect_command(argc - 2, argv + 2);
