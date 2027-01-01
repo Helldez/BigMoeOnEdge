@@ -66,13 +66,18 @@ const Placement & fitted_at(
     return at->second;
 }
 
+ModelProfile with_offload(ModelProfile m, const Placement & pl) {
+    if (pl.n_offload_layers > 0) m.n_offload_layer = pl.n_offload_layers;
+    return m;
+}
+
 // The rules on the facts a probe gathered (probe_and_plan's planning half): plan_run on the first
 // stage's placement, and the capacity fitter asked again where the plan narrows the graph. `model`
 // is the facts' own, or the same with another record of measurements (replan).
 Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanRequest & req, const ModelProfile & model) {
     const HardwareProfile & hw = facts.hw;
     const Placement & placement = facts.placement;
-    Plan plan = plan_run(cfg, hw, model, placement, req);
+    Plan plan = plan_run(cfg, hw, with_offload(model, placement), placement, req);
     // The fitter placed layers around compute buffers as wide as the graph it was given. Where the plan
     // narrowed the graph and a device took buffers of it, the room the narrower buffers leave is the
     // fitter's to give (the dense part of every layer before any cache), so it places again at that
@@ -97,7 +102,7 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
                 if (d.knob == "ubatch") first = &d;
             const Decision kept = first ? *first : Decision{};
             const KnobTrialConfig trial = plan.config.trial;
-            plan = plan_run(narrow, hw, model, at_width, req);
+            plan = plan_run(narrow, hw, with_offload(model, at_width), at_width, req);
             // Narrowed again on the new placement: that decision stands, it is the narrower one. So does
             // a width trial the first plan set, and the narrow width its requests are recorded against:
             // the second sees its narrow width as the full one. Where the second armed a side of its own
@@ -154,7 +159,7 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
         if (whole) {
             RunConfig narrow = cfg;
             narrow.n_ubatch = (int) width;
-            plan = plan_run(narrow, hw, model, *whole, req);
+            plan = plan_run(narrow, hw, with_offload(model, *whole), *whole, req);
             const std::string w = std::to_string(width);
             plan_rules::restate(plan, "ubatch", w, Source::Measured,
                                 w + " tokens per pass: at this width the whole model fits on the device.",
@@ -184,7 +189,7 @@ Plan plan_layout(const AutoPlan & facts, const RunConfig & cfg, const PlanReques
         for (const Decision & d : plan.decisions)
             if (d.knob == "spec" || d.knob == "draft" || d.knob == "drafter-on-devices") spec_decisions.push_back(d);
         if (with.fitted) {
-            Plan q = plan_run(armed, hw, model, with, req);
+            Plan q = plan_run(armed, hw, with_offload(model, with), with, req);
             q.config.spec = plan.config.spec;
             q.config.trial = plan.config.trial;
             for (const Decision & d : spec_decisions) {
@@ -500,6 +505,7 @@ void place_and_plan(PlanStages & st, const RunConfig & cfg, const PlanRequest & 
     r.fit_host_only = req.is_pinned("devices") && cfg.device_use == DeviceUse::CpuOnly;
     r.placement = probe_placement(path, r.model, r.hw, (uint32_t) cfg.n_ctx, (uint32_t) cfg.graph_width(),
                                   cfg.cache_type_k, cfg.cache_type_v, fitter_devices, &cfg.spec, r.fit_host_only);
+    if (r.placement.n_offload_layers > 0) r.model.n_offload_layer = r.placement.n_offload_layers;
     r.backends = fitter_devices;
     detail::log_memory_snapshot("auto-probe-end");
     if (!st.starting()) return; // rules

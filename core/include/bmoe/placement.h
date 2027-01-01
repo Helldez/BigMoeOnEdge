@@ -58,6 +58,9 @@ struct Placement {
     std::string outcome; // the fitter's own one-line verdict, for the rationale
 
     int32_t n_gpu_layers = 0;
+    // Non-MTP weight layers llama.cpp counts for placement (excludes reused KV slots); 0 = same as
+    // ModelProfile::n_layer.
+    uint32_t n_offload_layers = 0;
     uint32_t n_ctx = 0; // the context the fitter settled on (it shrinks this first)
 
     // Layers whose routed experts the fitter left on the host. These are the layers the streamer

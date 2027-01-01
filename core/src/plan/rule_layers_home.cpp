@@ -34,7 +34,7 @@ void price_layers_home(Planning & s) {
     const Placement & pl = s.projected;
     const ModelProfile & m = s.model;
     // dt:plan.layers-home
-    if (!s.home.considered || !pl.fitted || pl.n_gpu_layers == 0 || m.n_layer == 0) return;
+    if (!s.home.considered || !pl.fitted || pl.n_gpu_layers == 0 || m.offload_layers() == 0) return;
     if (any_pinned(s.req, {"gpu-layers", "tensor-overrides", "devices", "device-cache-mb"})) return;
     if (s.p.config.moe.device_cache_mb > 0) return; // the device tier keeps every layer on the device
 
@@ -68,7 +68,7 @@ void price_layers_home(Planning & s) {
         for (uint32_t k = 0; k < e.second && at < slots; ++k, ++at) {
             if (at == ls.output_slot())
                 q.output = true;
-            else if (at >= m.n_layer)
+            else if (at >= ls.n_layer)
                 ++q.head;
             else if (is_moe(at) && experts_home(at))
                 ++q.dense_only;
@@ -107,7 +107,7 @@ void price_layers_home(Planning & s) {
     // against the same matmuls on the host.
     const double dense_tok =
         (double) (m.group(WeightGroup::Attention).bytes_per_token + m.group(WeightGroup::DenseFfn).bytes_per_token) /
-        (double) m.n_layer;
+        (double) ls.n_layer;
     double on_device = 0.0, on_host = 0.0;
     for (const Part & q : parts) {
         if (q.dense_only == 0) continue;
@@ -163,7 +163,7 @@ void price_layers_home(Planning & s) {
     w.override_patterns.clear();
     w.host_expert_layers.clear();
     const uint32_t first_device = slots - std::min(whole_total, slots);
-    for (uint32_t il = 0; il < m.n_layer && il < first_device; ++il)
+    for (uint32_t il = 0; il < ls.n_layer && il < first_device; ++il)
         if (is_moe(il)) w.host_expert_layers.push_back(il);
     w.host_resident_bytes += dense_home + kv;
     w.raw_host_context_bytes += kv;

@@ -71,10 +71,14 @@ static common_device_memory_data_vec measure_load(const std::vector<std::string>
                                                   const llama_model_params & mparams,
                                                   const llama_context_params & cparams,
                                                   std::vector<ggml_backend_dev_t> & devs,
-                                                  common_fit_loaded * keep = nullptr) {
+                                                  common_fit_loaded * keep = nullptr,
+                                                  uint32_t * out_offload_total = nullptr) {
     uint32_t n_gpu_layers = 0, n_gpu_layers_skip = 0, n_ctx_train = 0, n_expert = 0;
-    return common_get_device_memory_data(paths, &mparams, &cparams, devs, n_gpu_layers, n_gpu_layers_skip, n_ctx_train,
-                                         n_expert, keep, GGML_LOG_LEVEL_WARN);
+    common_device_memory_data_vec ret =
+        common_get_device_memory_data(paths, &mparams, &cparams, devs, n_gpu_layers, n_gpu_layers_skip, n_ctx_train,
+                                      n_expert, keep, GGML_LOG_LEVEL_WARN);
+    if (out_offload_total) *out_offload_total = n_gpu_layers + n_gpu_layers_skip;
+    return ret;
 }
 
 Placement probe_placement(const char * model_path,
@@ -295,8 +299,15 @@ Placement probe_placement(const char * model_path,
     // size is not one the fitter can have budgeted against.
     std::vector<ggml_backend_dev_t> devs;
     common_fit_loaded measured;
-    const common_device_memory_data_vec dm = measure_load(model_paths, mparams, cparams, devs, &measured);
-    if (measured.model) pl.head_row_width = (uint32_t) std::max(0, llama_model_n_embd_nextn(measured.model.get()));
+    uint32_t offload_total = 0;
+    const common_device_memory_data_vec dm =
+        measure_load(model_paths, mparams, cparams, devs, &measured, &offload_total);
+    uint32_t n_nextn = model.n_mtp_layer;
+    if (measured.model) {
+        pl.head_row_width = (uint32_t) std::max(0, llama_model_n_embd_nextn(measured.model.get()));
+        n_nextn = (uint32_t) std::max(0, llama_model_n_layer_nextn(measured.model.get()));
+    }
+    pl.n_offload_layers = offload_total > n_nextn ? offload_total - n_nextn : 0;
     measured.ctx.reset(); // before the model it reads
     measured.model.reset();
     const ComputeDevice * placed_on_shared = nullptr;
@@ -348,8 +359,10 @@ Placement probe_placement(const char * model_path,
     // than reconstructed: a layer beyond what the fitter placed on devices is entirely host; a
     // placed layer an override moves any of the FFN of is host for all of its experts (below).
     // Anything else went to a device and is not the streamer's to serve.
-    const uint32_t n_layer = model.n_layer;
-    const LayerSlots slots = layer_slots(pl.n_gpu_layers, model);
+    ModelProfile placed_model = model;
+    if (pl.n_offload_layers > 0) placed_model.n_offload_layer = pl.n_offload_layers;
+    const uint32_t n_layer = placed_model.offload_layers();
+    const LayerSlots slots = layer_slots(pl.n_gpu_layers, placed_model);
 
     std::vector<bool> host(n_layer, false);
     for (uint32_t il = 0; il < slots.host_blocks(); ++il)
@@ -399,7 +412,7 @@ Placement probe_placement(const char * model_path,
         // of the whole by layer count: a share counted the embedding tables, which never leave the
         // host, at the fraction of blocks left here, so every layer on a device counted none of a
         // table the host holds, and a split counted part of one the run leaves mapped.
-        const HostDense dense = host_dense_of(model, slots);
+        const HostDense dense = host_dense_of(placed_model, slots);
         pl.host_resident_bytes = dense.bytes + (uint64_t) cpu.context + (uint64_t) cpu.compute;
         pl.host_table_bytes = dense.tables;
         for (size_t i = 0; i + 1 < dm.size(); ++i) {

@@ -280,6 +280,9 @@ bool Session::Impl::create_contexts(Opening & o) {
         cparams.moe_cache_read_ahead = cfg.moe.device_cache_read_ahead;
         cparams.moe_cache_lend = cfg.moe.device_cache_lend;
     }
+    // Keep upstream v1.3.0 defaults explicit: the host RAM tier and BF16 activations are not armed here.
+    cparams.type_act = GGML_TYPE_F32;
+    cparams.moe_cache_host_size = 0;
     // llama.cpp fills a new cache with the first layers' experts, read where their tensors point. Here that
     // is the streamer's memory, which holds an expert only once it is routed: the slots would serve bytes
     // never read. It would also leave no free slot to the experts this model's own record names, which are
@@ -425,7 +428,11 @@ void Session::Impl::install_abort_callback() {
 // The speculative driver over the two contexts as they are now: it holds both, so a context made
 // again (the device cache's, arm_device_cache) needs a driver made again.
 bool Session::Impl::init_draft_driver(Opening & o) {
-    draft_driver.reset(detail::make_draft_driver(draft_kind, o.cfg.spec, ctx.get(), ctx_dft.get()));
+    try {
+        draft_driver.reset(detail::make_draft_driver(draft_kind, o.cfg.spec, ctx.get(), ctx_dft.get()));
+    } catch (const std::exception & e) {
+        return o.fail("failed to initialise speculative decoding (" + draft_kind.name() + "): " + e.what());
+    }
     if (!draft_driver) return o.fail("failed to initialise speculative decoding (" + draft_kind.name() + ")");
     return true;
 }

@@ -1703,7 +1703,7 @@ flowchart TD
 #### `plan.layers-home` — Price bringing the split layers home to the host
 - parent: —
 - code: `core/src/plan/rule_layers_home.cpp` · `price_layers_home`
-- condition: `if (!s.home.considered || !pl.fitted || pl.n_gpu_layers == 0 || m.n_layer == 0) return;`
+- condition: `if (!s.home.considered || !pl.fitted || pl.n_gpu_layers == 0 || m.offload_layers() == 0) return;`
 - It looks at split layers: the fitter put their dense part on a device and their experts on the
   host, so each costs two crossings a token.
 - Unmeasured, or the device side (its matmuls plus the hops) costs at most 10% more than the same

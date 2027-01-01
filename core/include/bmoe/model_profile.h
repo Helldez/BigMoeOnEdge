@@ -128,9 +128,11 @@ struct ModelProfile {
     // running an earlier block's weights. `n_layer` is the engine's count, since a placement and a
     // context's memory are counted in it; `n_block` is the file's, since the weights are. The two
     // are equal on a model whose graph runs each block once, and nothing reads which model that is.
-    uint32_t n_layer = 0;     // layers the engine numbers: llama.cpp's own layer indices
-    uint32_t n_block = 0;     // of those, the ones the file carries weights for
-    uint32_t n_moe_layer = 0; // of those, the ones carrying expert tensors — the ones that stream
+    uint32_t n_layer = 0;         // layers the engine numbers: llama.cpp's own layer indices
+    uint32_t n_offload_layer = 0; // non-MTP weight layers counted by placement (0 = same as n_layer)
+    uint32_t n_block = 0;         // of those, the ones the file carries weights for
+    uint32_t n_moe_layer = 0;     // of those, the ones carrying expert tensors — the ones that stream
+    uint32_t offload_layers() const { return n_offload_layer > 0 ? n_offload_layer : n_layer; }
     // Which blocks those are, ascending, in llama.cpp's indices: what a placement expressed in
     // blocks (n_gpu_layers, an override pattern) is read against, so a count of "layers on the
     // host" is a count of expert-carrying ones. Empty when the file was not read.

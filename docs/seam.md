@@ -643,7 +643,42 @@ pass's experts for a block that does not exist and computed on whatever the tens
 text, different at every start, and no error. The tiny model `scripts/make-tiny-moe.py --arch
 inkling2_loop` is its gate.
 
-Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.60.0-bump`, commit `2b8a2ec`: ten
+Pinned submodule at the time of writing: `Helldez/llama.cpp` branch `bmoe/rc-0.62.0-bump`, commit `2d0a902`: the ten
+fork commits rebased onto upstream `ggml-org/llama.cpp` tag `v1.3.0` (`f1abd29`, 2026-12-31, `ggml` 1.4.0), 182 commits
+past `d5805a3`. Commits 1-6 and 8 applied cleanly; commits 7, 9 and 10 resolved conflicts against the host MoE cache
+tier (`#33248`), BF16 activations (`#33975`), and DFly2 (`#35929`). What moved under the engine at this base:
+
+- **Disk-backed host MoE cache tier (`#33248`)**: adds `llama_context_params::moe_cache_host_size` (a 512 MiB-chunked
+  pinned LRU tier between device VRAM and the mapped files). The engine keeps it off (`cparams.moe_cache_host_size = 0`)
+  for now, and the fork keeps it isolated from the engine's own paths: a lending cache skips allocating it, `direct`
+  in-place writes bypass it only when no host tier is active (or a `fill_fn` is installed), and `prepare_host_cache` /
+  `upload_experts` return false when `direct` or `fill_fn` is active so upstream's host-tier tests stay intact on
+  unified memory too.
+- **Opt-in BF16 activations (`#33975`)**: adds `llama_context_params::type_act`. Upstream disables it whenever
+  `cb_eval`, `moe_cache_size > 0`, CPU layers, or LoRA are present, so it does not cover streaming or expert-cached
+  runs; the engine leaves it at `GGML_TYPE_F32`.
+- **Startup mmap prefetch (`#35518`)**: skips whole-file prefetch in `llama-model.cpp` when host-resident experts exist
+  and `act_gpu_layers > 0`. CPU-only runs (`act_gpu_layers == 0`) still skip prefetch only through the fork commit of
+  section 3d (`0497868`), which stays.
+- **Placement layer count for looped models (`#35707`, `GLM_LOOP`)**: upstream distinguishes logical layers
+  (`llama_model_n_layer`) from weight-bearing placement slots (`llama_model_n_layer_offload`, excluding reused trailing
+  KV slots). The placement probe reads that count through `common/fit.h` (`hp_ngl + hp_ngl_skip` minus NextN layers)
+  into `Placement::n_offload_layers` / `ModelProfile::n_offload_layer`, and `layer_slots` / `host_dense_of` and the
+  placement rules count slots in it without naming any architecture.
+- **New `HGGC` backend (`#34899`)**: added to `ggml/src/ggml-backend-reg.cpp` between `"musa"` and `"openvino"`,
+  matched in `core/src/plan/hardware_probe.cpp`'s `pass_order[]`.
+- **DFly2 drafting (`#35929`) and DFlash reserve sizing (`#33537`)**: `common_speculative_init` does not catch
+  exceptions thrown by DFly2/DFlash constructors (e.g. non-greedy sampling); `Session::Impl::init_draft_driver` now
+  catches `std::exception` and fails the load cleanly.
+- **Scheduler re-reserve after device embeddings (`#36083`)**: `llama_decode` sets `sched_need_reserve = true` after
+  decoding device embeddings; with `moe_cache_lend`, the next `sched_reserve()` parks and rebinds the lent banks.
+- **Chat checkpoints and templates**: LFM2/LFM2.5 (`#36220`) and Ministral 3 (`#35511`) gained message delimiters;
+  EXAONE 4.0 / Deep, Spark2.6, and Phonon TTS templates were added. `mtmd.h` / `mtmd-helper.h` and `common/chat.h`
+  kept source compatibility.
+- **ggml 1.4.0 ABI**: backend modules (`BMOE_BACKEND_MODULES`) built against `ggml 1.3.0` must be rebuilt before
+  release (`scripts/gpu-cache-check.sh`).
+
+The 0.60 pin was `Helldez/llama.cpp` branch `bmoe/rc-0.60.0-bump`, commit `2b8a2ec`: ten
 commits on upstream `ggml-org/llama.cpp` commit `d5805a3` of 2026-12-23 (b13683), 182 commits past `76559a2`. Nine
 are the previous pin's, moved over with one conflict, in the list of a context's default parameters; the tenth is the
 cache fill switch of section 3c. What moved under the engine at this base:

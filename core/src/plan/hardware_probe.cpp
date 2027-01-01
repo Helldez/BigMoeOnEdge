@@ -493,9 +493,9 @@ void register_backends(const std::vector<std::string> & extra_dirs,
         const std::string dir = slash == std::string::npos ? std::string(".") : self.substr(0, slash);
         // Follow the pinned ggml pass (ggml-backend-reg.cpp). Device order is part of the
         // planner's hardware fingerprint. Other module names need an explicit path or a pack.
-        static constexpr const char * pass_order[] = {"blas",   "zendnn",  "zdnn", "cann",     "cuda",   "hip",
-                                                      "hrx",    "metal",   "rpc",  "sycl",     "vulkan", "virtgpu",
-                                                      "opencl", "hexagon", "musa", "openvino", "cpu"};
+        static constexpr const char * pass_order[] = {"blas",   "zendnn",  "zdnn", "cann", "cuda",     "hip",
+                                                      "hrx",    "metal",   "rpc",  "sycl", "vulkan",   "virtgpu",
+                                                      "opencl", "hexagon", "musa", "hggc", "openvino", "cpu"};
         std::map<std::string, std::vector<std::string>> by_backend;
         for (const std::string & file : files_in(dir)) {
             const std::string backend = module_backend(file);
