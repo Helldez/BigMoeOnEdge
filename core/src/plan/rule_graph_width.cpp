@@ -295,7 +295,8 @@ void choose_graph_width(Planning & s) {
     // context: the full width reserved 11.8 GiB of device buffers, the fitter placed 0 of 41 layers and
     // the decode ran on the host at 12.5 tok/s; at 10240 tokens it placed all 41 and decoded at 75-81.
     const bool device_short = device_memory > 0 && s.placement.fitted && s.placement.device_compute_per_token > 0 &&
-                              s.placement.n_gpu_layers >= 0 && (uint32_t) s.placement.n_gpu_layers <= s.model.n_layer;
+                              s.placement.n_gpu_layers >= 0 &&
+                              (uint32_t) s.placement.n_gpu_layers <= s.model.offload_layers();
     // The narrowest graph: llama.cpp's own physical batch, or the most tokens one image takes where
     // its tokens must go in one pass (RunConfig::graph_width_floor).
     // Where a device computes the graph, the image floor is held to the device's bound: the bound wins.

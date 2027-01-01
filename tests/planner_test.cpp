@@ -718,6 +718,72 @@ int main() {
         check(host_dense_of(coarse, layer_slots(3, coarse)).bytes == 100 + 105 / 2,
               "slots: a share of the blocks where their bytes are unknown",
               std::to_string(host_dense_of(coarse, layer_slots(3, coarse)).bytes));
+
+        // A looped model whose repeated passes reuse placement slots (e.g. 80 graph layers, 60 physical/offload
+        // blocks): layer_slots and host_dense_of count the offload slots, not the logical graph layers.
+        ModelProfile looped;
+        looped.arch = "looped_test";
+        looped.is_moe = true;
+        looped.n_layer = 80;
+        looped.n_block = 60;
+        looped.n_offload_layer = 60;
+        looped.n_moe_layer = 60;
+        looped.n_expert = 64;
+        looped.n_expert_used = 4;
+        looped.layer_dense_bytes.assign(looped.n_layer, 0);
+        for (uint32_t il = 0; il < looped.n_block; ++il)
+            looped.layer_dense_bytes[il] = 10;
+        looped.group(WeightGroup::Embedding).bytes = 100;
+        looped.group(WeightGroup::Output).bytes = 50;
+        looped.group(WeightGroup::Attention).bytes = 300;
+        looped.group(WeightGroup::DenseFfn).bytes = 300;
+        looped.dense_bytes = 100 + 50 + 600 + 5;
+        looped.expert_bytes = 24 * GiB;
+        looped.token_cycle_bytes = 256 * MiB;
+        looped.group(WeightGroup::Experts) = {looped.expert_bytes, looped.token_cycle_bytes, false, true};
+        looped.file_bytes = looped.expert_bytes + looped.dense_bytes;
+        looped.ok = true;
+        const LayerSlots ls_full = layer_slots(61, looped);
+        const LayerSlots ls_short = layer_slots(60, looped);
+        check(ls_full.count() == 61 && ls_full.every_block_on_device() && ls_full.host_blocks() == 0,
+              "slots, looped: 61 offload slots place all 60 physical blocks and the output on the device");
+        check(ls_short.host_blocks() == 1 && !ls_short.every_block_on_device(),
+              "slots, looped: 60 offload slots leave block 0 on the host");
+        check(host_dense_of(looped, ls_full).bytes == 105 && host_dense_of(looped, ls_short).bytes == 115,
+              "slots, looped: host_dense_of excludes all 60 placed physical blocks");
+        ModelProfile looped_coarse = looped;
+        looped_coarse.layer_dense_bytes.clear();
+        check(host_dense_of(looped_coarse, ls_full).bytes == 100 &&
+                  host_dense_of(looped_coarse, layer_slots(31, looped_coarse)).bytes == 100 + 605 / 2,
+              "slots, looped: coarse host_dense_of divides by offload layers, not logical layers");
+        HardwareProfile card = desktop();
+        card.residency_budget = 80 * GiB;
+        card.memory_total = 125 * GiB;
+        card.host_bandwidth_gibs = 66.0;
+        ComputeDevice & gpu = card.devices[0];
+        gpu.memory_total = 24 * GiB;
+        gpu.memory_free = 23 * GiB;
+        gpu.usable = Tri::Yes;
+        gpu.runs_expert_op = Tri::Yes;
+        gpu.identity_ok = Tri::Yes;
+        gpu.memory_bandwidth_gibs = 881.0;
+        gpu.upload_gibs = 24.0;
+        gpu.split_seconds = 20e-6;
+        Placement pl_loop;
+        pl_loop.fitted = true;
+        pl_loop.n_gpu_layers = 61;
+        pl_loop.n_offload_layers = 60;
+        for (uint32_t il = 0; il < 60; ++il)
+            pl_loop.all_expert_patterns.push_back("blk\\." + std::to_string(il) + "\\.ffn_(up|down|gate)_exps");
+        for (uint32_t il = 0; il < 30; ++il) {
+            pl_loop.host_expert_layers.push_back(il);
+            pl_loop.override_patterns.push_back(pl_loop.all_expert_patterns[il]);
+        }
+        pl_loop.device_bytes = 12 * GiB;
+        const Plan loop_plan = plan_run(base_cfg(), card, looped, pl_loop, PlanRequest{}, PlannerPolicy::defaults());
+        check(loop_plan.config.moe.device_cache_mb > 0,
+              "slots, looped: discrete GPU placement of 61 slots arms device-cache-mb",
+              std::to_string(loop_plan.config.moe.device_cache_mb));
     }
 
     // ── a placement's tables left mapped are not charged as dense ───────────────────

@@ -7,6 +7,13 @@ Semantic Versioning.
 ## [Unreleased]
 
 ### Added
+- **llama.cpp bumped to upstream `v1.3.0` (`f1abd29`, `ggml` 1.4.0)** on fork branch `bmoe/rc-0.62.0-bump`
+  ([docs/seam.md](docs/seam.md)): brings upstream's new models (including GLM-5.4, MiniCPM-o 5.5, BitNet b1.58 2B4T,
+  Granite Docling V2), DFly2 drafting and DFlash reserve reductions, in-place `GLU` (`#34944`), skipped inactive
+  `MUL_MAT_ID` rows on CPU (`#35105`), CUDA/Vulkan/OpenCL/Metal kernel improvements, LFM2/Ministral 3 checkpoint
+  delimiters, and the new `HGGC` backend entry in the runtime backend loader. The fork's host-tier isolation keeps
+  `moe_cache_host_size` (`#33248`) and BF16 activations (`#33975`) off by default for now, and keeps the CPU-only
+  startup prefetch skip (since upstream `#35518` requires `act_gpu_layers > 0`).
 - **The benchmark measures the app too** (#981). `scripts/bench-report.py --app` sends three messages to the model
   open in the desktop app, a server or a phone serving on the network, and prints the speeds the app shows with the
   settings and the plan behind them. It changes no setting.

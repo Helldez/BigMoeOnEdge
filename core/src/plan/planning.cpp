@@ -235,7 +235,7 @@ const char * regime_name(Regime r) {
 
 LayerSlots layer_slots(int32_t n_gpu_layers, const ModelProfile & m) {
     LayerSlots s;
-    s.n_layer = m.n_layer;
+    s.n_layer = m.offload_layers();
     s.n_head = m.n_mtp_layer;
     s.on_device = n_gpu_layers < 0 ? s.count() : std::min<uint32_t>((uint32_t) n_gpu_layers, s.count());
     return s;
@@ -246,9 +246,10 @@ HostDense host_dense_of(const ModelProfile & m, const LayerSlots & slots) {
     h.tables = m.group(WeightGroup::Embedding).bytes;
     const uint64_t output = m.group(WeightGroup::Output).bytes;
     const uint64_t host_blocks = slots.host_blocks();
+    const uint32_t n_offload = m.offload_layers();
     uint64_t blocks = 0, blocks_on_host = 0;
-    if (m.n_layer && m.layer_dense_bytes.size() == m.n_layer) {
-        for (uint32_t il = 0; il < m.n_layer; ++il) {
+    if (n_offload && m.layer_dense_bytes.size() >= n_offload) {
+        for (uint32_t il = 0; il < m.layer_dense_bytes.size(); ++il) {
             blocks += m.layer_dense_bytes[il];
             if (il < host_blocks) blocks_on_host += m.layer_dense_bytes[il];
         }
@@ -256,7 +257,7 @@ HostDense host_dense_of(const ModelProfile & m, const LayerSlots & slots) {
         // Without each block's bytes, the blocks are what the parts outside them leave, by count.
         const uint64_t outside = h.tables + output;
         blocks = m.dense_bytes > outside ? m.dense_bytes - outside : 0;
-        blocks_on_host = m.n_layer ? (uint64_t) ((double) blocks * (double) host_blocks / (double) m.n_layer) : blocks;
+        blocks_on_host = n_offload ? (uint64_t) ((double) blocks * (double) host_blocks / (double) n_offload) : blocks;
     }
     // What is neither a block, a table nor the output head (the final norm and the like) is counted on
     // the host: the side that can only over-reserve, by bytes too few to move a plan.

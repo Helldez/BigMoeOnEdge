@@ -121,7 +121,7 @@ std::vector<uint32_t> expert_layers_on(const Planning & s, const std::string & d
     uint32_t at = ls.first_device_slot();
     for (const auto & e : split)
         for (uint32_t k = 0; k < e.second && at < ls.count(); ++k, ++at)
-            if (e.first == dev && at < m.n_layer && is_moe(at) && !home(at)) out.push_back(at);
+            if (e.first == dev && at < ls.n_layer && is_moe(at) && !home(at)) out.push_back(at);
     return out;
 }
 

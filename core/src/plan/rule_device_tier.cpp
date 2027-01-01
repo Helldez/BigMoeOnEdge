@@ -39,12 +39,13 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
     uint64_t spare_sum = 0;
     for (const auto & sp : pl.device_spare)
         spare_sum += sp.second;
-    if (pl.device_split.size() <= 1 || m.n_layer == 0) {
+    if (pl.device_split.size() <= 1 || m.offload_layers() == 0) {
         out.budget = on_devices + spare_sum;
         return out;
     }
     const LayerSlots ls = layer_slots(pl.n_gpu_layers, m);
     const uint32_t slots = ls.count();
+    const uint32_t n_slot = ls.n_layer;
     const auto is_moe = [&](uint32_t il) {
         return m.moe_layers.empty() || std::find(m.moe_layers.begin(), m.moe_layers.end(), il) != m.moe_layers.end();
     };
@@ -65,7 +66,7 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
         for (const auto & sp : pl.device_spare)
             if (sp.first == pl.device_split[i].first) c.spare = sp.second;
         for (uint32_t k = 0; k < pl.device_split[i].second && at < slots; ++k, ++at) {
-            if (at >= m.n_layer) {
+            if (at >= n_slot) {
                 ++c.tail;
                 continue;
             }
@@ -87,18 +88,18 @@ TierSplit device_tier_split(const Placement & pl, const ModelProfile & m, uint64
     // layer, since llama.cpp loads it before any cache is made and a load past the card's memory has
     // nothing to fall back on; a layer a card gives up is credited the average, since a cache past a
     // card's memory is made smaller by the session (create_contexts) rather than failing the load.
-    const double kv_per_layer = (double) pl.device_context_bytes / (double) m.n_layer;
+    const double kv_per_layer = (double) pl.device_context_bytes / (double) n_slot;
     const double dense_per_layer = (double) (m.group(WeightGroup::Attention).bytes +
                                              m.group(WeightGroup::DenseFfn).bytes + m.group(WeightGroup::Other).bytes) /
-                                       (double) m.n_layer +
+                                       (double) n_slot +
                                    kv_per_layer;
     const double dense_bound = std::max(dense_per_layer, (double) m.largest_layer_dense_bytes + kv_per_layer);
     const uint32_t first = ls.first_device_slot();
-    const bool exact = m.layer_dense_bytes.size() == m.n_layer;
+    const bool exact = m.layer_dense_bytes.size() >= n_slot;
     // The dense part and context of layers [from, from + n), the output's slot not among them.
     const auto dense_of = [&](uint32_t from, uint32_t n) {
         double b = 0.0;
-        for (uint32_t il = from; il < from + n && il < m.n_layer; ++il)
+        for (uint32_t il = from; il < from + n && il < n_slot; ++il)
             b += (double) m.layer_dense_bytes[il] + kv_per_layer;
         return b;
     };
@@ -451,7 +452,7 @@ void arm_device_tier(Planning & s, const ComputeDevice & dev, const TierBudget &
     // ledger below see the host holding the whole expert set, which is now what it holds.
     pl.host_expert_layers = m.moe_layers;
     if (pl.host_expert_layers.empty())
-        for (uint32_t il = 0; il < m.n_layer; ++il)
+        for (uint32_t il = 0; il < m.offload_layers(); ++il)
             pl.host_expert_layers.push_back(il);
     pl.override_patterns = pl.all_expert_patterns;
     // dt:plan.tier.arm
